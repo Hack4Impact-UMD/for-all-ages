@@ -1,31 +1,30 @@
 import { useEffect, useRef, useState } from "react";
+import { ADMIN_EMAIL, buildAdminMailto } from "../utils/mailto";
 import styles from "./AdminContact.module.css";
 
-export const ADMIN_EMAIL = "info@forallages.org";
-
-export function buildAdminMailto(userEmail?: string | null) {
-  const subject = encodeURIComponent("Question about my program status");
-  const body = userEmail
-    ? encodeURIComponent(`Hi Admin Team,\n\nThis is ${userEmail}.`)
-    : "";
-  return `mailto:${ADMIN_EMAIL}?subject=${subject}${body ? `&body=${body}` : ""}`;
-}
-
-async function copyText(text: string) {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-
+function copyWithTextarea(text: string) {
+  const previousFocus = document.activeElement as HTMLElement | null;
   const textarea = document.createElement("textarea");
   textarea.value = text;
+  textarea.readOnly = true;
   textarea.style.position = "fixed";
   textarea.style.opacity = "0";
   document.body.appendChild(textarea);
   textarea.select();
+  textarea.setSelectionRange(0, text.length);
   const copied = document.execCommand("copy");
   document.body.removeChild(textarea);
+  previousFocus?.focus();
   if (!copied) throw new Error("Copy command failed");
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Missing API, denied permission, or an unfocused document: fall back.
+    copyWithTextarea(text);
+  }
 }
 
 export default function AdminContact({
@@ -35,20 +34,45 @@ export default function AdminContact({
 }) {
   const [open, setOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const initialFocusRef = useRef<HTMLButtonElement>(null);
+
+  const close = () => {
+    setOpen(false);
+    setCopyStatus("");
+    triggerRef.current?.focus();
+  };
 
   useEffect(() => {
     if (!open) return;
-    closeButtonRef.current?.focus();
+    initialFocusRef.current?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        setOpen(false);
+        setCopyStatus("");
+        triggerRef.current?.focus();
+        return;
+      }
+      // Keep Tab focus inside the dialog while it's open.
+      if (event.key !== "Tab" || !dialogRef.current) return;
+      const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled])',
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !dialogRef.current.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !dialogRef.current.contains(active))) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) setCopyStatus("");
   }, [open]);
 
   const handleCopy = async () => {
@@ -56,7 +80,7 @@ export default function AdminContact({
       await copyText(ADMIN_EMAIL);
       setCopyStatus("Email copied");
     } catch {
-      setCopyStatus("Unable to copy. Please select the email address.");
+      setCopyStatus("Unable to copy. Please copy the address above.");
     }
   };
 
@@ -64,15 +88,17 @@ export default function AdminContact({
     <>
       <button
         type="button"
+        ref={triggerRef}
         className={styles.messageButton}
         onClick={() => setOpen(true)}
+        aria-label="Message Admins"
       >
         <span className={styles.messageIcon} aria-hidden="true">
           <svg viewBox="0 0 24 24" focusable="false" role="presentation">
             <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v7A2.5 2.5 0 0 1 17.5 15H9.41l-4.2 3.36A.75.75 0 0 1 4 17.75z" fill="currentColor" />
           </svg>
         </span>
-        <span>Message Admins</span>
+        <span className={styles.messageLabel}>Message Admins</span>
       </button>
 
       {open && (
@@ -80,10 +106,11 @@ export default function AdminContact({
           className={styles.modalBackdrop}
           role="presentation"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setOpen(false);
+            if (event.target === event.currentTarget) close();
           }}
         >
           <div
+            ref={dialogRef}
             className={styles.modalCard}
             role="dialog"
             aria-modal="true"
@@ -101,7 +128,7 @@ export default function AdminContact({
             </p>
             <div className={styles.actions}>
               <button
-                ref={closeButtonRef}
+                ref={initialFocusRef}
                 type="button"
                 className={styles.secondaryButton}
                 onClick={handleCopy}
@@ -123,7 +150,7 @@ export default function AdminContact({
             <button
               type="button"
               className={styles.closeButton}
-              onClick={() => setOpen(false)}
+              onClick={close}
               aria-label="Close"
             >
               ×

@@ -154,13 +154,6 @@
         gap: 32px;
     }
 
-    .messageButton {
-        right: 16px;
-        bottom: 16px;
-        width: calc(100% - 32px);
-        justify-content: center;
-    }
-
     .matchInfoCard {
         padding: clamp(1rem, 3vw, 1.5rem);
         border-radius: 24px;

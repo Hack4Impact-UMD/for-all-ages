@@ -7,6 +7,7 @@ import { getMatchesByParticipant, getPartnerId } from "../../services/matches";
 import type { PartnerInfo, ParticipantDoc } from "../../types";
 import ProfilePicture from "../Profile/components/ProfilePicture/ProfilePicture";
 import styles from "./Waiting.module.css";
+import { ADMIN_EMAIL, buildAdminMailto } from "../../utils/mailto";
 
 function buildGreetingName(participant: ParticipantDoc | null, fallbackEmail?: string | null) {
   const candidate = participant?.displayName?.trim() || [participant?.firstName, participant?.lastName].filter(Boolean).join(" ").trim() || fallbackEmail?.split("@")[0] || "there";
@@ -141,7 +142,8 @@ export default function Waiting() {
                   </section>
                 ) : (
                   <div className={styles.loadingMessage}>
-                    Match info unavailable. Please use “Message Admins” for support.
+                    Match info unavailable. Please contact admins at{" "}
+                    <a href={buildAdminMailto(user?.email)}>{ADMIN_EMAIL}</a>.
                   </div>
                 )}
               </>

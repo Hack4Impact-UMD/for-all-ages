@@ -4,13 +4,14 @@ import { useAuth } from "../auth/AuthProvider";
 import AdminContact from "./AdminContact";
 
 export default function MainLayout() {
-  const { user, isAdmin, isSubadmin, loading, participantLoading } = useAuth();
+  const { user, participant, isAdmin, loading, participantLoading } = useAuth();
+  // Participants, plus sub-admins who opted in to participate. isAdmin is
+  // true for sub-admins too.
   const showAdminContact =
     !loading &&
     !participantLoading &&
     Boolean(user) &&
-    !isAdmin &&
-    !isSubadmin;
+    (!isAdmin || participant?.participantOptIn === true);
 
   return (
     <div>
@@ -23,7 +24,8 @@ export default function MainLayout() {
       }}>
         <Navbar />
       </div>
-      <div style={{ paddingTop: "80px"}}>
+      {/* Bottom padding keeps the floating button from covering the end of the page. */}
+      <div style={{ paddingTop: "80px", paddingBottom: showAdminContact ? "96px" : undefined }}>
         <Outlet />
       </div>
       {showAdminContact && <AdminContact userEmail={user?.email} />}

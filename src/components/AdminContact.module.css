@@ -15,7 +15,8 @@
   box-shadow: 0 15px 30px rgba(0, 0, 0, 0.15);
   cursor: pointer;
   transition: transform 0.2s ease, box-shadow 0.2s ease;
-  z-index: 1001;
+  /* Above page content, below page modals (Event popup 50, Profile 999, Registration 1000). */
+  z-index: 40;
 }
 .messageButton:hover {
   transform: translateY(-2px);
@@ -88,8 +89,19 @@
   .messageButton {
     right: 16px;
     bottom: 16px;
-    width: calc(100% - 32px);
+    /* Compact icon-only button on phones so it doesn't cover the page. */
+    width: 56px;
+    height: 56px;
+    padding: 0;
     justify-content: center;
+  }
+  .messageLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
   .actions { flex-direction: column; }
 }
