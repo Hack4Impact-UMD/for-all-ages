@@ -37,6 +37,25 @@ describe("collectPastPartners", () => {
     ]);
     expect(result.size).toBe(0);
   });
+
+  it("counts pending matches too once matches were finalized", () => {
+    const result = collectPastPartners(
+      [
+        { participant1_id: "s1", participant2_id: "a1", status: "pending" },
+        { participant1_id: "s2", participant2_id: "a2" },
+        { participant1_id: "s3", participant2_id: "s3", status: "pending" },
+      ],
+      { includeUnapproved: true },
+    );
+    expect(result).toEqual(
+      new Map([
+        ["s1", new Set(["a1"])],
+        ["a1", new Set(["s1"])],
+        ["s2", new Set(["a2"])],
+        ["a2", new Set(["s2"])],
+      ]),
+    );
+  });
 });
 
 describe("readPastPartners / isPastPair", () => {

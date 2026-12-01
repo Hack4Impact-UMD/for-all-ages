@@ -27,6 +27,7 @@ import { collection, doc, getDoc, setDoc, serverTimestamp, runTransaction, incre
 import { db, upsertUser } from "../../firebase";
 import { useAuth } from "../../auth/AuthProvider";
 import { isAdminRole } from "../../utils/roles";
+import { signupsClosed } from "../../utils/programState";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   buildPrefill,
@@ -901,11 +902,21 @@ const RegistrationNew = ({
   if (loading || (!previewMode && authLoading) || programStateLoading) return <p className={styles.message}>Loading...</p>;
   if (!form) return <p className={styles.message}>Form not found.</p>;
 
-  if (programState?.matches_final && !previewMode) {
+  // Closed once matches are final, and also during the edit period after End
+  // Program (accepting_registrations false), so returning participants don't
+  // answer last cohort's form. Admins can still add participants by hand.
+  const matchesFinal = programState?.matches_final === true;
+  const notYetOpen =
+    !matchesFinal && !isManualEntry && signupsClosed(programState);
+  if ((matchesFinal || notYetOpen) && !previewMode) {
     return (
       <div id={styles.page}>
         <div className={styles.card}>
-          <h2 className={styles.cardTitle}>Signups have closed for this cohort</h2>
+          <h2 className={styles.cardTitle}>
+            {notYetOpen
+              ? "Registration for the next cohort isn't open yet"
+              : "Signups have closed for this cohort"}
+          </h2>
           <p>
             If you’re interested in joining, please contact the admin team at{" "}
             <a href="mailto:info@forallages.org">info@forallages.org</a>.

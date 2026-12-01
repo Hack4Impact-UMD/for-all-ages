@@ -775,7 +775,7 @@ const PreProgram = () => {
         // Simulate the operation without touching Firestore
         console.log(
           "[DEV_MODE] End Program triggered. Would have recorded pastPartners " +
-            "from approved matches, kept participant profiles (clearing type, " +
+            "from this cohort's matches, kept participant profiles (clearing type, " +
             "user_type and capacityDecision), deleted manual-entry " +
             "participants, and cleared:",
           COLLECTIONS_TO_CLEAR.filter((c) => c !== "participants"),
@@ -798,13 +798,16 @@ const PreProgram = () => {
       // retry. Order matters: past partners are read from "matches", so they
       // are recorded before that collection is cleared.
 
-      // 1. Record this cohort's approved pairs on both participants so
-      // matching never pairs them again. A participant whose doc is gone
+      // 1. Record this cohort's pairs on both participants so matching never
+      // pairs them again. Once matches are final, participants saw their
+      // match whatever its status, so every pair counts; before that, only
+      // approved ones do. A participant whose doc is gone
       // (deleted account) is skipped: update() would throw, and a merge would
       // recreate a doc for a deleted user.
       const matchesSnap = await getDocs(collection(db, "matches"));
       const pastPartners = collectPastPartners(
         matchesSnap.docs.map((d) => d.data()),
+        { includeUnapproved: programState?.matches_final === true },
       );
       const participantsBefore = await getDocs(collection(db, "participants"));
       const existingIds = new Set(participantsBefore.docs.map((d) => d.id));

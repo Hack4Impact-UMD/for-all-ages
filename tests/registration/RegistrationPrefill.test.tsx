@@ -53,9 +53,9 @@ const savedAnswers = {
   ],
 };
 
-function renderForm() {
+function renderForm(path = "/registration") {
   return render(
-    <MemoryRouter initialEntries={["/registration"]}>
+    <MemoryRouter initialEntries={[path]}>
       <RegistrationNew />
     </MemoryRouter>,
   );
@@ -68,7 +68,7 @@ beforeEach(() => {
   h.auth = {
     user: { uid: "u1", email: "ada@example.com", displayName: null },
     loading: false,
-    programState: { matches_final: false },
+    programState: { matches_final: false, accepting_registrations: true },
     programStateLoading: false,
   };
   h.docs = { "config/registrationForm": form };
@@ -115,5 +115,28 @@ describe("RegistrationNew prefill", () => {
     expect(screen.queryByText(/Welcome back!/)).toBeNull();
     expect(field(container, "s0_q0").value).toBe("");
     expect(field(container, "s0_q2").value).toBe("");
+  });
+});
+
+describe("RegistrationNew signup gate", () => {
+  it("stays closed during the edit period after End Program", async () => {
+    h.auth.programState = { matches_final: false, accepting_registrations: false };
+    h.docs["FormResponse/u1"] = savedAnswers;
+    const { container } = renderForm();
+    await screen.findByText(/Registration for the next cohort isn't open yet/);
+    expect(field(container, "s0_q0")).toBeNull();
+  });
+
+  it("says signups have closed once matches are final", async () => {
+    h.auth.programState = { matches_final: true, accepting_registrations: true };
+    renderForm();
+    await screen.findByText(/Signups have closed for this cohort/);
+  });
+
+  it("still lets admins add a participant by hand during the edit period", async () => {
+    h.auth.programState = { matches_final: false, accepting_registrations: false };
+    const { container } = renderForm("/admin/add-participant");
+    await waitFor(() => expect(field(container, "s0_q0")).toBeTruthy());
+    expect(screen.queryByText(/isn't open yet/)).toBeNull();
   });
 });

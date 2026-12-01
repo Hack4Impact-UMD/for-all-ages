@@ -10,10 +10,15 @@ type MatchLike = {
 
 /**
  * Maps each participant to the partners they were paired with in the given
- * matches. Only approved matches count: a pending suggestion never happened.
+ * matches.
+ *
+ * Once matches are finalized, participants see their match whatever its
+ * status, so every pair counts (`includeUnapproved`). Before that, only
+ * approved matches count: a pending suggestion was never shown to anyone.
  */
 export function collectPastPartners(
   matches: readonly MatchLike[],
+  { includeUnapproved = false }: { includeUnapproved?: boolean } = {},
 ): Map<string, Set<string>> {
   const result = new Map<string, Set<string>>();
   const add = (uid: string, partner: string) => {
@@ -26,7 +31,7 @@ export function collectPastPartners(
   };
 
   for (const m of matches) {
-    if (m.status !== "approved") continue;
+    if (!includeUnapproved && m.status !== "approved") continue;
     const a = m.participant1_id;
     const b = m.participant2_id;
     if (typeof a !== "string" || typeof b !== "string" || !a || !b || a === b) {
