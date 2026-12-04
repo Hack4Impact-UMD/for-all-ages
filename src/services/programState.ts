@@ -41,6 +41,8 @@ export async function endProgram() {
 export async function openRegistration() {
   await updateDoc(programStateRef, {
     accepting_registrations: true,
+    // Keys the returning-participant invitation emails to this cohort.
+    registrationOpenedAt: serverTimestamp(),
   });
 }
 

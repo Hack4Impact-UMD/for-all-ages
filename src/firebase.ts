@@ -148,6 +148,31 @@ export async function clearMatchingIndex() {
   return result.data;
 }
 
+export interface ReturningInvitePreview {
+  recipientCount: number;
+  /** Already emailed for this cohort, so a send skips them. */
+  alreadySent: number;
+  sample: { subject: string; text: string; html: string };
+}
+
+// Full admins only. Counts who would be emailed that registration is open.
+export async function previewReturningParticipantInvites() {
+  const callable = httpsCallable<{ dryRun: true }, ReturningInvitePreview>(
+    functions,
+    "sendReturningParticipantInvites",
+  );
+  return (await callable({ dryRun: true })).data;
+}
+
+// Full admins only; registration must be open. Safe to call again.
+export async function sendReturningParticipantInvites() {
+  const callable = httpsCallable<
+    { dryRun: false },
+    { recipientCount: number; sent: number }
+  >(functions, "sendReturningParticipantInvites");
+  return (await callable({ dryRun: false })).data;
+}
+
 export interface CampusRosterEntry {
   id: string;
   name: string;

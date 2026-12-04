@@ -5,6 +5,7 @@ import React, { useEffect, useState } from "react";
 import { doc, updateDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { openRegistration } from "../../services/programState";
+import { previewReturningParticipantInvites, sendReturningParticipantInvites, type ReturningInvitePreview } from "../../firebase";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 
@@ -67,6 +68,10 @@ export default function SettingsPopup({
   const [openingRegistration, setOpeningRegistration] = useState(false);
   const [confirmingOpenRegistration, setConfirmingOpenRegistration] = useState(false);
   const [openRegistrationError, setOpenRegistrationError] = useState<string | null>(null);
+  const [invitePreview, setInvitePreview] = useState<ReturningInvitePreview | null>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteMessage, setInviteMessage] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
 
   useEffect(() => {
     const threshold = program?.autoApprovalThreshold ?? 80;
@@ -78,6 +83,9 @@ export default function SettingsPopup({
     setConfirmAction(null);
     setConfirmingOpenRegistration(false);
     setOpenRegistrationError(null);
+    setInvitePreview(null);
+    setInviteMessage(null);
+    setInviteError(null);
   }, [program, isOpened]);
 
   useEffect(() => {
@@ -128,6 +136,35 @@ export default function SettingsPopup({
       setOpenRegistrationError("Failed to open registration. Please try again.");
     } finally {
       setOpeningRegistration(false);
+    }
+  };
+
+  const handlePreviewInvites = async () => {
+    try {
+      setInviteError(null);
+      setInviteMessage(null);
+      setInviteBusy(true);
+      setInvitePreview(await previewReturningParticipantInvites());
+    } catch (error) {
+      console.error("Failed to preview invitation emails:", error);
+      setInviteError("Failed to load the invitation preview. Please try again.");
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+
+  const handleSendInvites = async () => {
+    try {
+      setInviteError(null);
+      setInviteBusy(true);
+      const { sent } = await sendReturningParticipantInvites();
+      setInvitePreview(null);
+      setInviteMessage(`Sent ${sent} invitation email${sent === 1 ? "" : "s"}.`);
+    } catch (error) {
+      console.error("Failed to send invitation emails:", error);
+      setInviteError("Failed to send invitation emails. Please try again; people already emailed won't be emailed twice.");
+    } finally {
+      setInviteBusy(false);
     }
   };
 
@@ -286,6 +323,42 @@ export default function SettingsPopup({
         )}
 
         {openRegistrationError && <p className={styles.warning}>{openRegistrationError}</p>}
+
+        {program?.accepting_registrations && (
+          <>
+            <div className={styles.settingsRow}>
+              <p>Returning Participants: </p>
+              <button className={styles.openRegistrationBtn} onClick={handlePreviewInvites} disabled={inviteBusy}>
+                Email Invitations
+              </button>
+            </div>
+
+            {invitePreview && (
+              <div className={styles.confirmRegistration}>
+                <p className={styles.confirmRegistrationText}>
+                  {invitePreview.recipientCount - invitePreview.alreadySent} returning participant(s) will be emailed that registration is open
+                  {invitePreview.alreadySent > 0 ? ` (${invitePreview.alreadySent} already emailed)` : ""}.
+                </p>
+                <p className={styles.confirmRegistrationText}>
+                  <strong>{invitePreview.sample.subject}</strong>
+                  <br />
+                  <span style={{ whiteSpace: "pre-wrap" }}>{invitePreview.sample.text}</span>
+                </p>
+                <div className={styles.confirmRegistrationActions}>
+                  <button className={styles.openRegistrationBtn} onClick={handleSendInvites} disabled={inviteBusy || invitePreview.recipientCount === invitePreview.alreadySent}>
+                    {inviteBusy ? "Sending..." : "Send emails"}
+                  </button>
+                  <button className={styles.openRegistrationBtn} onClick={() => setInvitePreview(null)} disabled={inviteBusy}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {inviteMessage && <p className={styles.confirmRegistrationText}>{inviteMessage}</p>}
+            {inviteError && <p className={styles.warning}>{inviteError}</p>}
+          </>
+        )}
 
         {program?.started || program?.matches_final ? <p className={styles.warning}>One or more settings may not be editable if the program has started or matches have been made final.</p> : <></>}
       </div>
