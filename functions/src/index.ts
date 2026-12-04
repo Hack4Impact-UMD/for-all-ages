@@ -34,6 +34,8 @@ import {
   type CapacityRelease,
 } from "./roleChange";
 
+import { buildInviteEmail, recipientEmail } from "./returningParticipants";
+
 import { Readable } from "stream";
 
 admin.initializeApp();
@@ -951,6 +953,90 @@ export const clearMatchingIndex = onCall(async (request) => {
   }
 
   return { success: true };
+});
+
+// Emails retained profiles that registration is open (through the Trigger
+// Email extension, which sends whatever lands in "mail"). dryRun only counts
+// and returns a sample, so an admin can preview before sending. Each mail doc
+// is keyed by the moment registration opened and the recipient, so repeat
+// calls (a retry, a double click) never email anyone twice in the same cohort.
+export const sendReturningParticipantInvites = onCall(async (request) => {
+  const callerUserId = request.auth?.uid;
+  if (!callerUserId) {
+    throw new HttpsError("unauthenticated", "Sign in required.");
+  }
+  if (!isFullAdminRole(await getCallerRole(callerUserId))) {
+    throw new HttpsError("permission-denied", "Admins only.");
+  }
+
+  const dryRun = request.data?.dryRun !== false;
+  const db = admin.firestore();
+
+  const programState = (
+    await db.collection("config").doc("programState").get()
+  ).data();
+  const openedAt: admin.firestore.Timestamp | undefined =
+    programState?.registrationOpenedAt;
+  if (!dryRun && (programState?.accepting_registrations !== true || !openedAt)) {
+    throw new HttpsError(
+      "failed-precondition",
+      "Open registration before sending invitations.",
+    );
+  }
+
+  const appUrl = process.env.APP_URL;
+  if (!appUrl) {
+    throw new HttpsError("failed-precondition", "APP_URL is not configured.");
+  }
+  const contactEmail = process.env.MAIL_FROM || "info@forallages.org";
+
+  const snap = await db.collection(PARTICIPANTS).get();
+  const recipients = snap.docs.flatMap((d) => {
+    const to = recipientEmail(d.data());
+    return to ? [{ uid: d.id, to, data: d.data() }] : [];
+  });
+
+  const mailRef = (uid: string) =>
+    db
+      .collection("mail")
+      .doc(`returning-invite-${openedAt?.toMillis() ?? "preview"}-${uid}`);
+  const existing =
+    openedAt && recipients.length > 0
+      ? await db.getAll(...recipients.map((r) => mailRef(r.uid)))
+      : [];
+  const alreadySent = new Set(existing.filter((m) => m.exists).map((m) => m.id));
+  const pending = recipients.filter((r) => !alreadySent.has(mailRef(r.uid).id));
+
+  if (dryRun) {
+    return {
+      recipientCount: recipients.length,
+      alreadySent: recipients.length - pending.length,
+      sample: buildInviteEmail(pending[0]?.data ?? {}, appUrl, contactEmail),
+    };
+  }
+
+  // A concurrent call may have created a doc since the check above.
+  const ALREADY_EXISTS = 6;
+  let sent = 0;
+  const writer = db.bulkWriter();
+  const writes = pending.map((r) =>
+    writer
+      .create(mailRef(r.uid), {
+        to: r.to,
+        from: contactEmail,
+        message: buildInviteEmail(r.data, appUrl, contactEmail),
+      })
+      .then(() => {
+        sent += 1;
+      })
+      .catch((err) => {
+        if (err?.code !== ALREADY_EXISTS) throw err;
+      }),
+  );
+  await writer.close();
+  await Promise.all(writes);
+
+  return { recipientCount: recipients.length, sent };
 });
 
 export const removeProfilePicture = onRequest(async (req, res) => {

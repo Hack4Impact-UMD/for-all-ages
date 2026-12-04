@@ -54,6 +54,8 @@ export interface Participant {
     isManualEntry?: boolean
     /** Uids of everyone this participant was paired with in earlier cohorts. */
     pastPartners?: string[]
+    /** Set by an admin to stop the returning-participant registration emails. */
+    emailOptOut?: boolean
     /** When End Program last moved this profile out of a cohort. */
     lastCohortEndedAt?: Timestamp | null
     createdAt?: Timestamp | null
@@ -173,6 +175,8 @@ export interface ProgramState {
     numWeeks: number
     autoApprovalThreshold?: number
     accepting_registrations: boolean
+    /** When registration was last opened; set by Open Registration. */
+    registrationOpenedAt?: Timestamp | null
 }
 
 /** PreProgram match row status */

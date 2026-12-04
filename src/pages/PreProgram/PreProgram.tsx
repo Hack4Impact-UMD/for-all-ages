@@ -125,6 +125,7 @@ const PARTICIPANT_EXPORT_FIELDS = [
   "role",
   "hasAuthAccount",
   "isManualEntry",
+  "emailOptOut",
   // Past participants keep their profile after End Program. An empty "type"
   // column marks one who hasn't registered for the current cohort.
   "pastPartners",
