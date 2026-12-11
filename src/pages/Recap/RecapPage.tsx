@@ -65,6 +65,8 @@ export default function RecapPage() {
     }, []);
 
     useEffect(() => {
+        // Ignore names for logs that have since been replaced.
+        let cancelled = false;
         const fetchNames = async () => {
             const uniqueUids = Array.from(new Set(logs.map(l => l.uid)));
             const names: Record<string, string> = {};
@@ -73,9 +75,10 @@ export default function RecapPage() {
                     names[uid] = await fetchParticipantName(uid);
                 })
             );
-            setParticipantNames(names);
+            if (!cancelled) setParticipantNames(names);
         };
-        if (logs.length) fetchNames();
+        if (logs.length) fetchNames().catch(console.error);
+        return () => { cancelled = true; };
     }, [logs]);
 
     useEffect(() => {
@@ -83,6 +86,9 @@ export default function RecapPage() {
         // Set when the selected week changes, so an older week's slower load
         // can't replace the newer week's logs.
         let cancelled = false;
+        // Don't show the previous week's logs while this week loads or if
+        // its load fails.
+        setLogs([]);
         fetchLogsByWeek(selectedWeek)
             .then(result => { if (!cancelled) setLogs(result); })
             .catch(console.error);

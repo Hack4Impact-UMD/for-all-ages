@@ -98,4 +98,39 @@ describe("LogCallForm week switching", () => {
     // The parent is told which week was saved, not the week now shown.
     expect(onSuccess).toHaveBeenCalledWith(3);
   });
+
+  it("leaves another week's form usable while one week saves", async () => {
+    h.holdLogs = false;
+    const { rerender } = render(<LogCallForm weekNumber={3} />);
+    await flush();
+    fireEvent.change(durationInput(), { target: { value: "25" } });
+    fireEvent.click(screen.getAllByText("★")[3]);
+    fireEvent.click(screen.getByText("Submit Log"));
+
+    rerender(<LogCallForm weekNumber={4} />);
+    await flush();
+    expect(screen.queryByText("Saving...")).toBeNull();
+    expect(durationInput().disabled).toBe(false);
+  });
+
+  it("shows the saved values when the user leaves and returns to the week before its save finishes", async () => {
+    h.holdLogs = false;
+    const { rerender } = render(<LogCallForm weekNumber={3} />);
+    await flush();
+    fireEvent.change(durationInput(), { target: { value: "25" } });
+    fireEvent.click(screen.getAllByText("★")[3]);
+    fireEvent.click(screen.getByText("Submit Log"));
+
+    rerender(<LogCallForm weekNumber={4} />);
+    await flush();
+    // Back to week 3: its reload reads no log yet, since the save hasn't landed.
+    rerender(<LogCallForm weekNumber={3} />);
+    await flush();
+
+    await act(async () => { h.submit!.resolve(); });
+    await flush();
+
+    expect(screen.getByText("Call log saved successfully!")).toBeTruthy();
+    expect(durationInput().value).toBe("25");
+  });
 });

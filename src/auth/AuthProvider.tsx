@@ -65,6 +65,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const [participant, setParticipant] = useState<ParticipantDoc | null>(null);
   const [participantLoading, setParticipantLoading] = useState(true);
+  // Whose participant doc `participant` reflects. When the user or their
+  // verified state changes, children render once before the subscription
+  // effect below marks loading, so loading is also derived from this.
+  const [participantFor, setParticipantFor] = useState<string | null>(null);
 
   const [programState, setProgramState] = useState<ProgramState | null>(null);
   const [programStateLoading, setProgramStateLoading] = useState(true);
@@ -102,13 +106,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     if (!user || !emailVerified) {
       setParticipant(null);
+      setParticipantFor(null);
       setParticipantLoading(false);
       return () => unsubscribe?.();
     }
 
     setParticipantLoading(true);
 
-    const docRef = doc(db, "participants", user.uid);
+    const uid = user.uid;
+    const docRef = doc(db, "participants", uid);
     unsubscribe = onSnapshot(
       docRef,
       (snapshot) => {
@@ -120,11 +126,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } else {
           setParticipant(null);
         }
+        setParticipantFor(uid);
         setParticipantLoading(false);
       },
       (error) => {
         console.error("Failed to load participant profile", error);
         setParticipant(null);
+        setParticipantFor(uid);
         setParticipantLoading(false);
       },
     );
@@ -193,10 +201,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user, emailVerified]);
 
   const refreshUser = useCallback(async () => {
-    if (!auth.currentUser) return;
-    await auth.currentUser.reload();
-    setUser(auth.currentUser);
-    setEmailVerified(auth.currentUser.emailVerified);
+    const u = auth.currentUser;
+    if (!u) return;
+    await u.reload();
+    // Signed out or switched accounts while reloading.
+    if (auth.currentUser !== u) return;
+    // reload() doesn't refresh the ID token, so Firestore would keep seeing
+    // email_verified=false until it expires.
+    if (u.emailVerified) await u.getIdToken(true);
+    if (auth.currentUser !== u) return;
+    setUser(u);
+    setEmailVerified(u.emailVerified);
   }, []);
 
   const contextValue = useMemo<AuthCtx>(() => {
@@ -209,7 +224,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       claims,
 
       participant,
-      participantLoading,
+      participantLoading:
+        participantLoading ||
+        (!!user && emailVerified && participantFor !== user.uid),
 
       programState,
       programStateLoading,
@@ -228,6 +245,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     claims,
     participant,
     participantLoading,
+    participantFor,
     programState,
     programStateLoading,
     isWaitlisted,

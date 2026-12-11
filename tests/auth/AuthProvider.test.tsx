@@ -31,10 +31,13 @@ vi.mock("../../src/firebase", () => ({ auth: h.auth, db: {} }));
 import { AuthProvider, useAuth } from "../../src/auth/AuthProvider";
 
 let refresh: () => Promise<void> = async () => {};
+// Every (emailVerified, participantLoading) pair a consumer rendered with.
+let seen: Array<{ verified: boolean; participantLoading: boolean }> = [];
 
 function Probe() {
-  const { emailVerified, loading, refreshUser } = useAuth();
+  const { emailVerified, loading, refreshUser, participantLoading } = useAuth();
   refresh = refreshUser;
+  seen.push({ verified: emailVerified, participantLoading });
   return (
     <div>
       <span data-testid="verified">{String(emailVerified)}</span>
@@ -55,6 +58,7 @@ beforeEach(() => {
   h.authCb = null;
   h.auth.currentUser = null;
   h.snapshotPaths = [];
+  seen = [];
   h.getIdTokenResult = vi.fn().mockResolvedValue({ claims: {} });
 });
 afterEach(() => {
@@ -71,6 +75,7 @@ describe("AuthProvider", () => {
       reload: async () => {
         u.emailVerified = true;
       },
+      getIdToken: vi.fn().mockResolvedValue("token"),
     };
     h.auth.currentUser = u;
     await act(async () => {
@@ -92,6 +97,7 @@ describe("AuthProvider", () => {
       reload: async () => {
         u.emailVerified = true;
       },
+      getIdToken: vi.fn().mockResolvedValue("token"),
     };
     h.auth.currentUser = u;
     await act(async () => {
@@ -103,6 +109,71 @@ describe("AuthProvider", () => {
       await refresh();
     });
     expect(h.snapshotPaths).toContain("participants/u1");
+  });
+
+  it("refreshUser forces a new ID token once the email is verified", async () => {
+    renderProvider();
+    const u = {
+      uid: "u1",
+      emailVerified: false,
+      reload: async () => {
+        u.emailVerified = true;
+      },
+      getIdToken: vi.fn().mockResolvedValue("token"),
+    };
+    h.auth.currentUser = u;
+    await act(async () => {
+      await h.authCb!(u);
+    });
+    await act(async () => {
+      await refresh();
+    });
+    expect(u.getIdToken).toHaveBeenCalledWith(true);
+  });
+
+  it("refreshUser does nothing if the user signs out during reload()", async () => {
+    renderProvider();
+    const u = {
+      uid: "u1",
+      emailVerified: false,
+      reload: async () => {
+        u.emailVerified = true;
+        h.auth.currentUser = null;
+      },
+      getIdToken: vi.fn().mockResolvedValue("token"),
+    };
+    h.auth.currentUser = u;
+    await act(async () => {
+      await h.authCb!(u);
+    });
+    await act(async () => {
+      await refresh();
+    });
+    expect(screen.getByTestId("verified").textContent).toBe("false");
+    expect(u.getIdToken).not.toHaveBeenCalled();
+  });
+
+  it("never renders verified with the participant marked loaded before it loads", async () => {
+    renderProvider();
+    const u = {
+      uid: "u1",
+      emailVerified: false,
+      reload: async () => {
+        u.emailVerified = true;
+      },
+      getIdToken: vi.fn().mockResolvedValue("token"),
+    };
+    h.auth.currentUser = u;
+    await act(async () => {
+      await h.authCb!(u);
+    });
+    await act(async () => {
+      await refresh();
+    });
+    // The snapshot never fires here, so the participant is never loaded:
+    // a consumer that saw loading=false would redirect on a null participant.
+    expect(seen.some((r) => r.verified && !r.participantLoading)).toBe(false);
+    expect(seen.some((r) => r.verified)).toBe(true);
   });
 
   it("clears loading even when the claims fetch rejects", async () => {

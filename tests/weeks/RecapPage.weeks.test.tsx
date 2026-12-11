@@ -99,4 +99,18 @@ describe("RecapPage week switching", () => {
     await flush();
     expect(screen.getByText("Week 1 Recaps")).toBeTruthy();
   });
+
+  it("doesn't show the previous week's logs while the next week loads", async () => {
+    h.auth = { programState: { started: true, startDate: startDaysAgo(new Date(), 15), numWeeks: 5 } };
+    render(<RecapPage />);
+    await flush();
+    await resolveLogs(3, [{ uid: "a", week: 3, duration: 3, rating: 1, concerns: "week three concern" }]);
+    await flush();
+    expect(screen.getByText("week three concern")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Select Week:"), { target: { value: "1" } });
+    await flush();
+    expect(screen.getByText("Week 1 Recaps")).toBeTruthy();
+    expect(screen.queryByText("week three concern")).toBeNull();
+  });
 });

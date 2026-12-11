@@ -26,7 +26,9 @@ export default function LogCallForm({ weekNumber, onSuccess }: LogCallFormProps)
   const [match, setMatch] = useState<(Match & { id: string }) | null>(null);
   const [partnerName, setPartnerName] = useState<string>('Your Tea-mate');
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  // The week being saved, so a save only disables that week's form.
+  const [savingWeek, setSavingWeek] = useState<number | null>(null);
+  const saving = savingWeek === weekNumber;
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   // The week now shown, so a save that finishes after a week switch doesn't
@@ -128,7 +130,7 @@ export default function LogCallForm({ weekNumber, onSuccess }: LogCallFormProps)
 
     const submittedWeek = weekNumber;
     try {
-      setSaving(true);
+      setSavingWeek(submittedWeek);
       setError(null);
       setSuccessMessage(null);
 
@@ -148,8 +150,14 @@ export default function LogCallForm({ weekNumber, onSuccess }: LogCallFormProps)
       // The user moved to another week while saving: leave that week's form alone.
       if (weekRef.current !== submittedWeek) return;
 
-      // Update form mode to saved
-      setFormData(prev => ({ ...prev, mode: "saved" }));
+      // Show what was saved: if the user left and came back while saving,
+      // the form was reloaded and may not hold these values any more.
+      setFormData({
+        duration: logData.duration,
+        rating: logData.rating,
+        concerns: logData.concerns,
+        mode: "saved",
+      });
       setSuccessMessage('Call log saved successfully!');
     } catch (err) {
       console.error('Error submitting log:', err);
@@ -157,7 +165,7 @@ export default function LogCallForm({ weekNumber, onSuccess }: LogCallFormProps)
         setError('Failed to save log. Please try again.');
       }
     } finally {
-      setSaving(false);
+      setSavingWeek((w) => (w === submittedWeek ? null : w));
     }
   };
 

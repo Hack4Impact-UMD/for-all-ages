@@ -251,6 +251,9 @@ const Profile = () => {
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      // Every load path below sets pronouns to "" unless it finds them, so a
+      // new account must not inherit the previous one's saved value.
+      savedPronounsRef.current = "";
       if (!fbUser) {
         setUser(null);
         setMatchableResponses([]);

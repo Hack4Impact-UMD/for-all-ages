@@ -369,6 +369,7 @@ export default function Rematching() {
           setMatchPercentage(null);
           setMatchDetails(null);
           setMatchError(null);
+          setMatchLoading(false);
         }
         return;
       }

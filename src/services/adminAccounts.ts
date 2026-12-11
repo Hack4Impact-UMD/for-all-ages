@@ -78,8 +78,9 @@ export async function inviteAdminAccount(params: InviteAdminParams) {
     } catch (writeError) {
       // Without a profile the new Auth account is an orphan: retries fail with
       // auth/email-already-in-use and the existing-account lookup finds nothing.
-      // A failed reset email below is not rolled back, because by then the
-      // profile exists and a retry can find and promote it.
+      // A failed reset email below is not rolled back: the profile exists
+      // with status "Invited", and a retry from Add User finds it and sends
+      // the invite email again (resendAdminInvite).
       try {
         await credential.user.delete();
       } catch (deleteError) {
@@ -99,6 +100,12 @@ export async function inviteAdminAccount(params: InviteAdminParams) {
     // Delete the secondary app to free up resources
     await deleteApp(secondaryApp);
   }
+}
+
+// Sends the set-your-password email again, for an admin whose invite was
+// created but never accepted (status "Invited").
+export async function resendAdminInvite(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim().toLowerCase());
 }
 
 // Goes through the changeUserRole function so an existing account gets the

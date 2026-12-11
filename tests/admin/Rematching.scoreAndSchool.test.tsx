@@ -133,6 +133,19 @@ describe("Rematching confirm uses the score of the selected pair (D2)", () => {
   });
 });
 
+describe("Rematching score loader", () => {
+  it("clears 'Calculating match...' when the pair is cleared before its score arrives", async () => {
+    await renderPage();
+    fireEvent.click(screen.getByText("Sam Student"));
+    fireEvent.click(screen.getByText("Avery Two")); // this score never resolves
+    await screen.findByText("Calculating match...");
+
+    fireEvent.click(screen.getByText("Find a Different Match"));
+    await act(async () => {});
+    expect(screen.queryByText("Calculating match...")).toBeNull();
+  });
+});
+
 describe("Rematching shows the student's school (D3)", () => {
   it("reads participants.school, not the sub-admin university field", async () => {
     await renderPage();

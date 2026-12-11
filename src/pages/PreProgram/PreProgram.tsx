@@ -946,13 +946,15 @@ const PreProgram = () => {
     matchId: string | undefined,
     newStatus: MatchStatus | "Separate",
   ) => {
-    const index = matches.findIndex((m) => m.matchId === matchId);
-    if (index === -1) return;
-
-    const updated = [...matches];
-    const match = updated[index];
+    const match = matches.find((m) => m.matchId === matchId);
 
     if (!match || match.status === "No Match") return;
+
+    // Updates below go through setMatches(current => ...) because the
+    // approve path awaits first: a copy of `matches` taken here would undo
+    // any change made to another row in the meantime.
+    const isThisRow = (m: UI_Match) =>
+      match.matchId ? m.matchId === match.matchId : m === match;
 
     // The table updates before the write; if the write fails this puts the
     // row back so the table never shows a change Firestore doesn't have.
@@ -994,9 +996,13 @@ const PreProgram = () => {
           approvedBy: "",
         };
 
-        const newUpdated = updated.filter((m) => m.matchId !== match.matchId);
-        newUpdated.push(newUnmatchedStudent, newUnmatchedSenior);
-        setMatches(sortMatches(newUpdated));
+        setMatches((current) =>
+          sortMatches([
+            ...current.filter((m) => m.matchId !== match.matchId),
+            newUnmatchedStudent,
+            newUnmatchedSenior,
+          ]),
+        );
         // Remove only the two "No match yet" rows this action added, and
         // put the pair back only if a reload hasn't already brought it back.
         rollback = () =>
@@ -1026,9 +1032,9 @@ const PreProgram = () => {
         status: newStatus,
         approvedBy: newStatus === "Approved" ? adminName : "",
       };
-      updated[index] = changedMatch;
-
-      setMatches(sortMatches(updated));
+      setMatches((current) =>
+        sortMatches(current.map((m) => (isThisRow(m) ? changedMatch : m))),
+      );
       rollback = () =>
         setMatches((current) =>
           sortMatches(current.map((m) => (m === changedMatch ? match : m))),

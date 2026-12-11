@@ -3,7 +3,11 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { FirebaseError } from "firebase/app";
 import { getDocs, query, collection, where } from "firebase/firestore";
 import { db } from "../../firebase";
-import { inviteAdminAccount, assignAdminRoleToExistingUser } from "../../services/adminAccounts";
+import {
+  inviteAdminAccount,
+  assignAdminRoleToExistingUser,
+  resendAdminInvite,
+} from "../../services/adminAccounts";
 import { friendlyAuthError, roleChangeError } from "../../utils/firebaseErrors";
 import styles from "./AdminCreator.module.css";
 import { emailRegex } from "../../regex";
@@ -39,6 +43,8 @@ export default function AddAdminModal({ onClose, onSuccess }: AddAdminModalProps
     participantId: string;
     email: string;
     currentRole?: Role | null;
+    // An invite that was never accepted, e.g. its email failed to send.
+    invited?: boolean;
   } | null>(null);
 
   const [universityOptions, setUniversityOptions] = useState<string[]>([]);
@@ -130,6 +136,7 @@ export default function AddAdminModal({ onClose, onSuccess }: AddAdminModalProps
         participantId: docSnap.id,
         email,
         currentRole: (docSnap.data().role as Role | undefined) ?? null,
+        invited: docSnap.data().status === "Invited",
       });
       setError(
         "An account with this email already exists. Promote them to the selected role?",
@@ -211,11 +218,20 @@ export default function AddAdminModal({ onClose, onSuccess }: AddAdminModalProps
 
       const roleLabel = form.role === "Subadmin" ? "Sub-admin" : "Admin";
       const who = existingAccountPrompt.email;
-      onSuccess(
-        result.changed
-          ? `Updated ${who} to ${roleLabel}.`
-          : `${who} is already ${form.role === "Subadmin" ? "a" : "an"} ${roleLabel}.`,
-      );
+      let message = result.changed
+        ? `Updated ${who} to ${roleLabel}.`
+        : `${who} is already ${form.role === "Subadmin" ? "a" : "an"} ${roleLabel}.`;
+      // They never set a password, so without this they couldn't sign in.
+      if (existingAccountPrompt.invited) {
+        try {
+          await resendAdminInvite(who);
+          message += " Invitation email sent again.";
+        } catch (resendError) {
+          console.error("Failed to resend admin invite", resendError);
+          message += " The invitation email could not be sent; ask them to use Forgot password.";
+        }
+      }
+      onSuccess(message);
       setExistingAccountPrompt(null);
     } catch (promotionError) {
       console.error("Failed to update existing account", promotionError);

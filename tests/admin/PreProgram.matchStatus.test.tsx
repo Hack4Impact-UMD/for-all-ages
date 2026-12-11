@@ -23,13 +23,18 @@ const h = vi.hoisted(() => ({
   // When set, deleteDoc waits until the test settles it.
   deferDelete: false,
   pendingDelete: null as null | { resolve: () => void; reject: (e: Error) => void },
+  // When set, getUser (the approving admin's name) waits on it.
+  userGate: null as null | Promise<void>,
 }));
 
 vi.mock("../../src/firebase", () => ({
   auth: { currentUser: { uid: "admin" } },
   db: {},
   clearMatchingIndex: vi.fn(),
-  getUser: async () => ({ displayName: "Admin A" }),
+  getUser: async () => {
+    if (h.userGate) await h.userGate;
+    return { displayName: "Admin A" };
+  },
   getUserOrNull: async (uid: string) => {
     const d = h.store.participants?.[uid];
     return d ? { ...d, userUid: uid } : null;
@@ -146,6 +151,7 @@ beforeEach(() => {
   h.pendingMatchReads = [];
   h.deferDelete = false;
   h.pendingDelete = null;
+  h.userGate = null;
   h.updateDocError = null;
   h.deleteDocError = null;
   h.batchSets = [];
@@ -223,6 +229,29 @@ describe("status changes roll back when the write fails (D4)", () => {
     expect(screen.getAllByText("Ada Adult")).toHaveLength(1);
     expect(screen.queryAllByText("No match yet")).toHaveLength(0);
     expect(h.store.matches.m1).toBeDefined();
+  });
+
+  it("doesn't undo another row's change made while an approval looks up the admin's name", async () => {
+    h.store.participants.s2 = { displayName: "Sky Student", user_type: "student" };
+    h.store.participants.a2 = { displayName: "Bo Adult", user_type: "adult" };
+    h.store.matches.m2 = { participant1_id: "s2", participant2_id: "a2", similarity: 90, status: "approved", approvedBy: "Admin A" };
+    let releaseUser!: () => void;
+    h.userGate = new Promise((r) => { releaseUser = r; });
+    await renderPage();
+    await screen.findByText("Sky Student");
+
+    // Approve m1: waits on getUser.
+    fireEvent.change(screen.getByDisplayValue("Pending"), { target: { value: "Approved" } });
+    // Meanwhile set m2 back to Pending.
+    fireEvent.change(screen.getByDisplayValue("Approved"), { target: { value: "Pending" } });
+    await waitFor(() => expect(h.store.matches.m2.status).toBe("pending"));
+
+    await act(async () => releaseUser());
+    await waitFor(() => expect(h.store.matches.m1.status).toBe("approved"));
+
+    // Each row shows what Firestore has.
+    expect(screen.getAllByDisplayValue("Approved")).toHaveLength(1);
+    expect(screen.getAllByDisplayValue("Pending")).toHaveLength(1);
   });
 
   it("keeps the change when the write succeeds", async () => {

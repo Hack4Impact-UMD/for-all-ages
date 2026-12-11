@@ -133,11 +133,16 @@ describe("date of birth max", () => {
     return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
   };
 
+  // Age 10, under MIN_AGE (14).
+  const tenYearsAgo = () => `${new Date().getFullYear() - 10}-01-01`;
+
   it("self-registration rejects a future date of birth", async () => {
     const { container } = renderWith({ sections: [{ title: "One", questions: [dobQ] }] });
     await screen.findByRole("button", { name: "Submit" });
     const input = container.querySelector<HTMLInputElement>('input[name="s0_q0"]')!;
     input.value = tomorrow();
+    expect(input.checkValidity()).toBe(false);
+    input.value = tenYearsAgo(); // under the minimum age
     expect(input.checkValidity()).toBe(false);
   });
 
@@ -150,7 +155,7 @@ describe("date of birth max", () => {
     const input = container.querySelector<HTMLInputElement>('input[name="s0_q0"]')!;
     input.value = tomorrow();
     expect(input.checkValidity()).toBe(false);
-    input.value = "1930-01-01"; // outside the self-registration range is fine here
+    input.value = tenYearsAgo(); // under the self-registration minimum age is fine here
     expect(input.checkValidity()).toBe(true);
   });
 

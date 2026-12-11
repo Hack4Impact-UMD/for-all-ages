@@ -85,4 +85,45 @@ describe("AdminDashboard selected week", () => {
     expect(screen.getByRole("heading", { level: 3, name: "Week 1" })).toBeTruthy();
     expect(screen.queryByText("Week 11", { selector: "h3" })).toBeNull();
   });
+
+  it("doesn't date the weeks of an ended program with the old cohort's dates", async () => {
+    h.holdWeeks = false;
+    const { container } = render(<AdminDashboard />);
+    await flush();
+    await act(async () => {
+      h.emit!({ started: false, matches_final: false, startDate: daysAgo(70), numWeeks: 20 });
+    });
+    await flush();
+
+    const text = container.textContent ?? "";
+    // getWeekDateLabel gives "Apr 19 - Apr 25"; the long form "April 5th - April 11th".
+    expect(text).not.toMatch(/[A-Z][a-z]{2} \d{1,2} - [A-Z][a-z]{2} \d{1,2}/);
+    expect(text).not.toMatch(/[A-Z][a-z]+ \d{1,2}(st|nd|rd|th) - /);
+  });
+
+  it("keeps the real week count's progress when the 20-week default load finishes last", async () => {
+    const { container } = render(<AdminDashboard />);
+    await flush();
+    // Loads started before programState arrives use the 20-week default.
+    const stale = new Set(Object.values(h.pending).flat());
+    // 22 weeks in, so week 23 of 25 is current; m1 logged a call in week 21.
+    await act(async () => {
+      h.emit!({ started: true, matches_final: true, startDate: daysAgo(22 * 7 + 1), numWeeks: 25 });
+    });
+    await flush();
+    const settle = (onlyStale: boolean) =>
+      act(async () => {
+        for (const [n, rs] of Object.entries(h.pending)) {
+          for (const r of rs.filter((x) => stale.has(x) === onlyStale)) {
+            r({ week: Number(n), calls: Number(n) === 21 ? ["m1"] : [] });
+          }
+        }
+      });
+    await settle(false);
+    await flush();
+    await settle(true);
+    await flush();
+
+    expect(container.querySelectorAll('[class*="blockGreen"]')).toHaveLength(1);
+  });
 });
