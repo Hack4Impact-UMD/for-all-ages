@@ -287,7 +287,7 @@ export default function Rematching() {
           type: userType,
           name: data.displayName ?? "Unnamed participant",
           interestsText: "",
-          school: data.university,
+          school: data.school ?? data.university,
           preferenceScores,
           pronouns: data.pronouns ?? null,
           matchableAnswers: responseAnswers,
@@ -333,7 +333,7 @@ export default function Rematching() {
           type: userType,
           name: participantDoc.displayName ?? "Unnamed participant",
           interestsText: "",
-          school: participantDoc.university,
+          school: participantDoc.school ?? participantDoc.university,
           preferenceScores,
           pronouns: participantDoc.pronouns ?? null,
           matchableAnswers: responseAnswers,
@@ -372,6 +372,10 @@ export default function Rematching() {
         }
         return;
       }
+      // Clear the previous pair's score so it can't be shown or saved for
+      // this pair while the new score loads or if it fails.
+      setMatchPercentage(null);
+      setMatchDetails(null);
       setMatchLoading(true);
       setMatchError(null);
       try {
@@ -388,7 +392,11 @@ export default function Rematching() {
           confidence: res.confidence,
         });
       } catch (err: any) {
-        if (mounted) setMatchError(String(err));
+        if (mounted) {
+          setMatchPercentage(null);
+          setMatchDetails(null);
+          setMatchError(String(err));
+        }
       } finally {
         if (mounted) setMatchLoading(false);
       }
@@ -870,6 +878,9 @@ function MatchDetailsColumn({
   matchDetails,
   matchableQuestions,
 }: MatchDetailsColumnProps) {
+  // Wait for the pair's score so the saved similarity is this pair's. If the
+  // score fails, the match can still be confirmed with similarity null.
+  const isConfirmDisabled = isButtonDisabled || !!matchLoading;
   return (
     <div className={styles.column}>
       <div className={styles.columnHeader}>
@@ -1013,9 +1024,9 @@ function MatchDetailsColumn({
             Find a Different Match
           </button>
           <button
-            className={`${styles.confirmButton} ${isButtonDisabled ? styles.disabled : ""}`}
+            className={`${styles.confirmButton} ${isConfirmDisabled ? styles.disabled : ""}`}
             onClick={onConfirmButtonClick}
-            disabled={isButtonDisabled}
+            disabled={isConfirmDisabled}
           >
             {saving ? "Approving..." : "Confirm Match"}
           </button>

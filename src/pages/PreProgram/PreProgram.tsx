@@ -99,6 +99,17 @@ function isManualDecision(data: {
   );
 }
 
+// The automatic decision for a match, from its stored similarity (a whole
+// percentage, as shown in the table) and the threshold (a percentage). Create
+// Matches, the threshold save and docs with no status all use this, so a
+// match shown as 80% is decided the same way on every path.
+function autoMatchStatus(
+  similarityPct: number,
+  thresholdPct: number,
+): "approved" | "pending" {
+  return similarityPct >= thresholdPct ? "approved" : "pending";
+}
+
 // Every field of the Participant type, in CSV column order. This drives the
 // "Users" export so a column always appears even when every document happens
 // to omit that field. The type check below fails to compile if a field is
@@ -268,8 +279,7 @@ const PreProgram = () => {
     };
 
     const approvalThreshold =
-      (programState?.autoApprovalThreshold ??
-        DEFAULT_APPROVAL_THRESHOLD * 100) / 100;
+      programState?.autoApprovalThreshold ?? DEFAULT_APPROVAL_THRESHOLD * 100;
 
     const pairRows: UI_Match[] = [];
 
@@ -283,8 +293,12 @@ const PreProgram = () => {
 
         const pct = Math.round(m.scores.finalScore * 100);
 
+        // Decide from the stored, rounded score so the threshold save
+        // (updateMatchStatuses) reaches the same decision later.
         const status: MatchStatus =
-          m.scores.finalScore >= approvalThreshold ? "Approved" : "Pending";
+          autoMatchStatus(pct, approvalThreshold) === "approved"
+            ? "Approved"
+            : "Pending";
 
         pairRows.push({
           name1: u1.displayName,
@@ -301,6 +315,11 @@ const PreProgram = () => {
 
     return pairRows;
   };
+
+  // Read as a value, not from the programState object, so loadMatches is
+  // rebuilt (and the table reloaded) only when the threshold itself changes.
+  const savedApprovalThreshold =
+    programState?.autoApprovalThreshold ?? DEFAULT_APPROVAL_THRESHOLD * 100;
 
   const loadMatches = useCallback(async () => {
     const matchesRef = collection(db, "matches");
@@ -335,7 +354,6 @@ const PreProgram = () => {
           ]);
 
           const rawStatus = (data.status as string | undefined) || "";
-          const approvalThreshold = programState?.autoApprovalThreshold ?? 80;
 
           let status: MatchStatus;
           if (rawStatus === "approved") {
@@ -344,7 +362,8 @@ const PreProgram = () => {
             status = "Pending";
           } else {
             status =
-              similarity >= approvalThreshold
+              autoMatchStatus(similarity, savedApprovalThreshold) ===
+              "approved"
                 ? "Approved"
                 : similarity > 0
                   ? "Pending"
@@ -437,7 +456,7 @@ const PreProgram = () => {
 
     const sorted = sortMatches(combined);
     setMatches(sorted);
-  }, []);
+  }, [savedApprovalThreshold]);
 
   useEffect(() => {
     loadMatches();
@@ -513,7 +532,7 @@ const PreProgram = () => {
         const currentStatus = data.status;
         const currentApprovedBy = data.approvedBy ?? "";
 
-        const newStatus = similarity >= newThreshold ? "approved" : "pending";
+        const newStatus = autoMatchStatus(similarity, newThreshold);
         const shouldClearApprovedBy =
           newStatus !== "approved" && currentApprovedBy;
 
@@ -927,6 +946,10 @@ const PreProgram = () => {
 
     if (!match || match.status === "No Match") return;
 
+    // The table updates before the write; if the write fails this puts the
+    // row back so the table never shows a change Firestore doesn't have.
+    let rollback: (() => void) | null = null;
+
     try {
       let adminName = "Unknown Admin";
 
@@ -966,6 +989,15 @@ const PreProgram = () => {
         const newUpdated = updated.filter((m) => m.matchId !== match.matchId);
         newUpdated.push(newUnmatchedStudent, newUnmatchedSenior);
         setMatches(sortMatches(newUpdated));
+        rollback = () =>
+          setMatches((current) =>
+            sortMatches([
+              ...current.filter(
+                (m) => m !== newUnmatchedStudent && m !== newUnmatchedSenior,
+              ),
+              match,
+            ]),
+          );
 
         const deleteMatchRef = doc(db, "matches", match.matchId);
         await deleteDoc(deleteMatchRef);
@@ -978,10 +1010,19 @@ const PreProgram = () => {
         return;
       }
 
-      match.status = newStatus;
-      match.approvedBy = newStatus === "Approved" ? adminName : "";
+      // Copy the row rather than mutate the object held in state.
+      const changedMatch: UI_Match = {
+        ...match,
+        status: newStatus,
+        approvedBy: newStatus === "Approved" ? adminName : "",
+      };
+      updated[index] = changedMatch;
 
       setMatches(sortMatches(updated));
+      rollback = () =>
+        setMatches((current) =>
+          sortMatches(current.map((m) => (m === changedMatch ? match : m))),
+        );
 
       if (!match.matchId) return;
 
@@ -1013,6 +1054,7 @@ const PreProgram = () => {
       setTimeout(() => setBanner(null), 3000);
     } catch (err) {
       console.error("Failed to update match status:", err);
+      rollback?.();
       setBanner({
         message: "Failed to update match status.",
         type: "error",

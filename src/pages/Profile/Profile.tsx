@@ -1,5 +1,5 @@
 import styles from "./Profile.module.css";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 // import { dateRegex } from "../../regex";
 import { formatPhone, stripPhone, isValidPhone } from "../../utils/phone";
 import EditIcon from "@mui/icons-material/Edit";
@@ -222,6 +222,9 @@ const Profile = () => {
   const [errors, setErrors] = useState<ErrorState>({});
   const [profileSaveError, setProfileSaveError] = useState<string | null>(null);
   const [editingField, setEditingField] = useState<string | null>(null);
+  // Pronouns as last loaded or saved, so a pronoun edit is written to
+  // FormResponse even if another field is being edited when Save is pressed.
+  const savedPronounsRef = useRef("");
   const [isEditing, setIsEditing] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -387,6 +390,7 @@ const Profile = () => {
           matchId
         };
 
+        savedPronounsRef.current = pronouns;
         setUser(profile);
       } catch (err) {
         console.error("Error loading user profile:", err);
@@ -505,7 +509,8 @@ const Profile = () => {
     // }
 
     try {
-      if (!isAdmin && editingField === "pronouns") {
+      const pronounsChanged = user.pronouns !== savedPronounsRef.current;
+      if (!isAdmin && (editingField === "pronouns" || pronounsChanged)) {
         const updatedPronouns = await updatePronounsFormResponse(
           user.uid,
           user.pronouns,
@@ -517,6 +522,7 @@ const Profile = () => {
           );
           return false;
         }
+        savedPronounsRef.current = user.pronouns;
       }
 
       const userRef = doc(db, "participants", user.uid);
