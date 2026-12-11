@@ -5,15 +5,36 @@ export const MAX_AGE = 110;
 
 export type UserType = "student" | "adult";
 
-/** Age in whole years from a YYYY-MM-DD string, or null if it doesn't parse. */
+/** Registration runs on New York time; ages count from the date there. */
+export const PROGRAM_TIME_ZONE = "America/New_York";
+
+/** The calendar date of `now` in the program's time zone. */
+function programDate(now: Date): { year: number; month: number; day: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: PROGRAM_TIME_ZONE,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(now);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return { year: part("year"), month: part("month"), day: part("day") };
+}
+
+const isLeapYear = (year: number) =>
+  (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+
+/**
+ * Age in whole years from a YYYY-MM-DD string, as of `today`'s date in New
+ * York, or null if it isn't a real calendar date (e.g. 2001-02-29).
+ */
 export function computeAge(dob: unknown, today: Date = new Date()): number | null {
   if (typeof dob !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dob)) return null;
   const [year, month, day] = dob.split("-").map(Number);
-  const birth = new Date(Date.UTC(year, month - 1, day));
-  if (birth.getUTCMonth() !== month - 1 || birth.getUTCDate() !== day) return null;
-  let age = today.getUTCFullYear() - year;
-  const m = today.getUTCMonth() - (month - 1);
-  if (m < 0 || (m === 0 && today.getUTCDate() < day)) age--;
+  const daysInMonth = [31, isLeapYear(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth[month - 1]) return null;
+  const now = programDate(today);
+  let age = now.year - year;
+  if (now.month < month || (now.month === month && now.day < day)) age--;
   return age;
 }
 

@@ -46,13 +46,29 @@ const OPTION_TYPES: ReadonlySet<QuestionType> = new Set([
   "multiple",
 ]);
 
+// Name and email are typed in, so only a text input can be one of them (a
+// Dropdown "Can we email you updates?" is an ordinary question).
+const TEXT_INPUT_TYPES: ReadonlySet<QuestionType> = new Set([
+  "short_input",
+  "medium_input",
+  "long_input",
+]);
+
 export const isDisplayNameQuestion = (question: Question): boolean => {
+  if (!TEXT_INPUT_TYPES.has(question.type)) return false;
   const title = question.title.toLowerCase();
   return title.includes("display name") || title === "name";
 };
 
+// The participant's own email field: "Email", "Email address", "Your email",
+// "What is your email address?". A title that only mentions email, like
+// "Emergency contact email", is an ordinary answer saved to FormResponse.
+const OWN_EMAIL_TITLE =
+  /^(?:(?:what\s+is|what's)\s+your\s+|your\s+)?e-?mail(?:\s+address)?\s*[?:]?$/i;
+
 export const isEmailQuestion = (question: Question): boolean =>
-  question.title.toLowerCase().includes("email");
+  TEXT_INPUT_TYPES.has(question.type) &&
+  OWN_EMAIL_TITLE.test(question.title.trim());
 
 /** Basic info lives on the participant doc, not in FormResponse. */
 export const isBasicInfoQuestion = (question: Question): boolean =>

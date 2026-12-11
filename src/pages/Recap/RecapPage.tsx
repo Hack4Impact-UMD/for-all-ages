@@ -40,7 +40,7 @@ async function fetchParticipantName(uid: string): Promise<string> {
 export default function RecapPage() {
     const { programState } = useAuth();
     const numWeeks = Math.max(1, programState?.numWeeks ?? 20);
-    const currentWeek = getCurrentWeek(programState?.startDate, numWeeks);
+    const currentWeek = getCurrentWeek(programState?.startDate, numWeeks, programState?.started);
 
     const [selectedWeek, setSelectedWeek] = useState<number>(currentWeek);
     const [actualWeek, setActualWeek] = useState<number>(currentWeek);
@@ -54,7 +54,7 @@ export default function RecapPage() {
         if (programState && !hasInitialized.current) {
             hasInitialized.current = true;
             const nw = Math.max(1, programState.numWeeks ?? 20);
-            const cw = getCurrentWeek(programState.startDate, nw);
+            const cw = getCurrentWeek(programState.startDate, nw, programState.started);
             setActualWeek(cw);
             setSelectedWeek(cw);
         }
@@ -65,6 +65,8 @@ export default function RecapPage() {
     }, []);
 
     useEffect(() => {
+        // Ignore names for logs that have since been replaced.
+        let cancelled = false;
         const fetchNames = async () => {
             const uniqueUids = Array.from(new Set(logs.map(l => l.uid)));
             const names: Record<string, string> = {};
@@ -73,21 +75,25 @@ export default function RecapPage() {
                     names[uid] = await fetchParticipantName(uid);
                 })
             );
-            setParticipantNames(names);
+            if (!cancelled) setParticipantNames(names);
         };
-        if (logs.length) fetchNames();
+        if (logs.length) fetchNames().catch(console.error);
+        return () => { cancelled = true; };
     }, [logs]);
 
     useEffect(() => {
         if (!selectedWeek) return;
-        fetchLogsByWeek(selectedWeek).then(setLogs).catch(console.error);
+        // Set when the selected week changes, so an older week's slower load
+        // can't replace the newer week's logs.
+        let cancelled = false;
+        // Don't show the previous week's logs while this week loads or if
+        // its load fails.
+        setLogs([]);
+        fetchLogsByWeek(selectedWeek)
+            .then(result => { if (!cancelled) setLogs(result); })
+            .catch(console.error);
+        return () => { cancelled = true; };
     }, [selectedWeek]);
-
-    const todayWeekday = useMemo(() => {
-        if (!selectedWeek || !actualWeek) return undefined;
-        if (selectedWeek === actualWeek) return ((new Date().getDay() + 6) % 7) + 1;
-        return selectedWeek < actualWeek ? 7 : 1;
-    }, [selectedWeek, actualWeek]);
 
     const participantsWithLogs = useMemo(() => {
         return new Set(logs.map(l => l.uid));
@@ -105,7 +111,7 @@ export default function RecapPage() {
             { name: 'Checked In', count: checkedIn, value: (checkedIn / matches.length) * 100, color: '#7FBC41' },
             { name: 'Not Submitted', count: notSubmitted, value: (notSubmitted / matches.length) * 100, color: '#F76D6D' },
         ];
-    }, [matches, todayWeekday, participantsWithLogs]);
+    }, [matches, selectedWeek, actualWeek, participantsWithLogs]);
 
     const callLengthData = useMemo(() => {
         const buckets = [

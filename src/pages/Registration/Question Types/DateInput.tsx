@@ -1,5 +1,4 @@
 import styles from "../Registration.module.css";
-import { toLocalDateString } from "../../../utils/age";
 
 export default function DateInput({
   name,
@@ -21,7 +20,7 @@ export default function DateInput({
       type="date"
       name={name}
       min={min}
-      max={max ?? toLocalDateString(new Date())}
+      max={max}
       defaultValue={defaultValue}
       required={required}
       className={className ?? styles.fieldInput}

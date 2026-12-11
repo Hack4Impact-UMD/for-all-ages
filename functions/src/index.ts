@@ -804,10 +804,25 @@ export const setSubadminParticipantOptIn = onCall(async (request) => {
 });
 
 // Mirrors getCurrentWeek in src/utils/programWeek.ts; keep the two in sync.
+// Weeks are whole calendar days from the start date's day. The server has no
+// local time zone, so days are taken in the program's zone, America/New_York.
+const PROGRAM_TIME_ZONE = "America/New_York";
+function programDayNumber(date: Date): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: PROGRAM_TIME_ZONE,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(date);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return Date.UTC(part("year"), part("month") - 1, part("day")) / (1000 * 60 * 60 * 24);
+}
 function currentProgramWeek(startDate: unknown, numWeeks: number): number {
   if (typeof startDate !== "string" || !startDate) return 1;
-  const MS_PER_WEEK = 1000 * 60 * 60 * 24 * 7;
-  const elapsed = Math.floor((Date.now() - new Date(startDate).getTime()) / MS_PER_WEEK);
+  const start = new Date(startDate);
+  if (Number.isNaN(start.getTime())) return 1;
+  const days = programDayNumber(new Date()) - programDayNumber(start);
+  const elapsed = Math.floor(days / 7);
   if (!Number.isFinite(elapsed)) return 1;
   return Math.min(Math.max(elapsed + 1, 1), numWeeks);
 }

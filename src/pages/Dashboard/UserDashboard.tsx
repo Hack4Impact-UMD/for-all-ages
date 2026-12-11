@@ -97,10 +97,11 @@ export default function UserDashboard() {
     setSelectedWeek(index);
   };
 
-  const handleLogSuccess = () => {
+  // Mark the week that was saved, which may no longer be the selected one.
+  const handleLogSuccess = (week: number) => {
     setSubmittedWeeks((prev) => {
       const next = new Set(prev);
-      next.add(selectedWeek + 1);
+      next.add(week);
       return next;
     });
   };
