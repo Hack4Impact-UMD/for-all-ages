@@ -57,6 +57,9 @@ const AuthContext = createContext<AuthCtx>({
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  // Kept apart from `user`: reload() updates the same User object in place, so
+  // setUser(auth.currentUser) after it would not re-render anything.
+  const [emailVerified, setEmailVerified] = useState(false);
   const [claims, setClaims] = useState<AuthClaims | undefined>(undefined);
   const [loading, setLoading] = useState(true);
 
@@ -73,15 +76,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (u) => {
       setUser(u);
+      setEmailVerified(!!u?.emailVerified);
 
-      if (u) {
-        const token = await getIdTokenResult(u, true);
-        setClaims(token.claims as AuthClaims);
-      } else {
+      try {
+        if (u) {
+          const token = await getIdTokenResult(u, true);
+          setClaims(token.claims as AuthClaims);
+        } else {
+          setClaims(undefined);
+        }
+      } catch (error) {
+        console.error("Failed to load auth claims", error);
         setClaims(undefined);
+      } finally {
+        setLoading(false);
       }
-
-      setLoading(false);
     });
 
     return unsub;
@@ -91,7 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let unsubscribe: Unsubscribe | undefined;
 
-    if (!user || !user.emailVerified) {
+    if (!user || !emailVerified) {
       setParticipant(null);
       setParticipantLoading(false);
       return () => unsubscribe?.();
@@ -121,13 +130,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
 
     return () => unsubscribe?.();
-  }, [user]);
+  }, [user, emailVerified]);
 
   // Program state subscription
   useEffect(() => {
     let unsubscribe: Unsubscribe | undefined;
 
-    if (!user || !user.emailVerified) {
+    if (!user || !emailVerified) {
       setProgramState(null);
       setProgramStateLoading(false);
       return () => unsubscribe?.();
@@ -152,13 +161,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
 
     return () => unsubscribe?.();
-  }, [user]);
+  }, [user, emailVerified]);
 
   // Waitlist subscription
   useEffect(() => {
     let unsubscribe: Unsubscribe | undefined;
 
-    if (!user || !user.emailVerified) {
+    if (!user || !emailVerified) {
       setIsWaitlisted(false);
       setWaitlistLoading(false);
       return () => unsubscribe?.();
@@ -181,12 +190,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
 
     return () => unsubscribe?.();
-  }, [user]);
+  }, [user, emailVerified]);
 
   const refreshUser = useCallback(async () => {
     if (!auth.currentUser) return;
     await auth.currentUser.reload();
     setUser(auth.currentUser);
+    setEmailVerified(auth.currentUser.emailVerified);
   }, []);
 
   const contextValue = useMemo<AuthCtx>(() => {
@@ -195,7 +205,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return {
       user,
       loading,
-      emailVerified: !!user?.emailVerified,
+      emailVerified: !!user && emailVerified,
       claims,
 
       participant,
@@ -214,6 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [
     user,
     loading,
+    emailVerified,
     claims,
     participant,
     participantLoading,

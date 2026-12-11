@@ -9,12 +9,16 @@ import { FirebaseError } from "firebase/app";
 const h = vi.hoisted(() => ({
   invite: vi.fn(),
   assign: vi.fn(),
+  where: vi.fn(),
 }));
 
 vi.mock("firebase/firestore", () => ({
   collection: () => ({}),
   query: (r: unknown) => r,
-  where: () => ({}),
+  where: (...a: unknown[]) => {
+    h.where(...a);
+    return {};
+  },
   getDocs: async () => ({ empty: false, docs: [{ id: "u1", data: () => ({ role: "Participant" }) }] }),
 }));
 vi.mock("../../src/firebase", () => ({ db: {} }));
@@ -34,6 +38,7 @@ import AddUserModal from "../../src/pages/Users/AddUserModal";
 beforeEach(() => {
   h.invite = vi.fn().mockRejectedValue(new FirebaseError("auth/email-already-in-use", "in use"));
   h.assign = vi.fn().mockResolvedValue({ success: true, changed: true, role: "Admin" });
+  h.where = vi.fn();
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -41,7 +46,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function reachExistingPrompt(onSuccess = vi.fn()) {
+async function reachExistingPrompt(onSuccess = vi.fn(), email = "ada@x.org") {
   render(
     <MemoryRouter>
       <AddUserModal onClose={() => {}} onSuccess={onSuccess} />
@@ -49,7 +54,7 @@ async function reachExistingPrompt(onSuccess = vi.fn()) {
   );
   fireEvent.change(screen.getByLabelText("First Name"), { target: { name: "firstName", value: "Ada" } });
   fireEvent.change(screen.getByLabelText("Last Name"), { target: { name: "lastName", value: "Lovelace" } });
-  fireEvent.change(screen.getByLabelText("Email"), { target: { name: "email", value: "ada@x.org" } });
+  fireEvent.change(screen.getByLabelText("Email"), { target: { name: "email", value: email } });
   fireEvent.click(screen.getByText("Admin", { selector: "span" }));
   fireEvent.submit(screen.getByLabelText("Email").closest("form")!);
   await screen.findByText("Yes, update");
@@ -93,5 +98,10 @@ describe("Add User for an existing account", () => {
     h.assign.mockRejectedValueOnce(new Error("boom"));
     fireEvent.click(screen.getByText("Yes, update"));
     expect(await screen.findByText("We couldn't update the existing account. Please try again.")).toBeTruthy();
+  });
+
+  it("looks the account up by the lower-cased email, as the invite writes it", async () => {
+    await reachExistingPrompt(vi.fn(), "  Ada@X.org ");
+    expect(h.where).toHaveBeenCalledWith("email", "==", "ada@x.org");
   });
 });

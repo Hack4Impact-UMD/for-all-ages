@@ -113,7 +113,8 @@ export default function AddAdminModal({ onClose, onSuccess }: AddAdminModalProps
   const prepareExistingAccountPrompt = useCallback(async (email: string) => {
     try {
       const snapshot = await getDocs(
-        query(collection(db, "participants"), where("email", "==", email)),
+        // Normalized the same way inviteAdminAccount and signup store it.
+        query(collection(db, "participants"), where("email", "==", email.trim().toLowerCase())),
       );
 
       if (snapshot.empty) {
