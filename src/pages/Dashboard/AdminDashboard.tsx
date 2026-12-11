@@ -78,7 +78,7 @@ export default function AdminDashboard() {
   // Sync selected week on initial load
   useEffect(() => {
     if (programState && !hasInitializedWeek.current) {
-      const week = getCurrentWeek(programState.startDate, numWeeks);
+      const week = getCurrentWeek(programState.startDate, numWeeks, programState.started);
       setSelectedWeek(week-1);
       hasInitializedWeek.current = true;
     }
@@ -127,19 +127,24 @@ export default function AdminDashboard() {
 
   // Fetch selected week data; sync into allWeeksData for accurate progress display
   useEffect(() => {
+    // Set when the selected week changes, so an older week's slower load
+    // can't replace the newer week's data.
+    let cancelled = false
     async function loadWeekData() {
       try {
         setLoading(true)
         const week = await getWeek(selectedWeek + 1)
+        if (cancelled) return
         setWeekData(week)
         setAllWeeksData(prev => ({ ...prev, [selectedWeek + 1]: week?.calls ?? [] }))
       } catch {
-        setWeekData(null)
+        if (!cancelled) setWeekData(null)
       } finally {
-        setLoading(false)
+        if (!cancelled) setLoading(false)
       }
     }
     loadWeekData()
+    return () => { cancelled = true }
   }, [selectedWeek])
 
   // Close filter dropdown on outside click
@@ -168,7 +173,7 @@ export default function AdminDashboard() {
     })
   }, [allMatches, searchQuery, participantNames])
 
-  const currentGlobalWeek = getCurrentWeek(programState?.startDate, numWeeks)
+  const currentGlobalWeek = getCurrentWeek(programState?.startDate, numWeeks, programState?.started)
   const viewingWeek = selectedWeek + 1
   const isCurrentWeek = viewingWeek === currentGlobalWeek
   const isPastWeek = viewingWeek < currentGlobalWeek
