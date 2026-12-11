@@ -6,7 +6,7 @@ import {
   computeAge,
   isDateOfBirthQuestion,
   isPlausibleAge,
-  toLocalDateString,
+  programToday,
   userTypeForAge,
   yearsAgo,
 } from "../../utils/age";
@@ -166,8 +166,9 @@ function QuestionRenderer({
           {enforceAgeLimits && isDateOfBirthQuestion(question) ? (
             <DateInput name={name} required={required} min={yearsAgo(MAX_AGE)} max={yearsAgo(MIN_AGE)} defaultValue={text} />
           ) : isDateOfBirthQuestion(question) ? (
-            // Manual entry skips the age range, but a birth date is never in the future.
-            <DateInput name={name} required={required} max={toLocalDateString(new Date())} defaultValue={text} />
+            // Manual entry skips the age range, but a birth date is never in the
+            // future (New York's today, the same date computeAge counts from).
+            <DateInput name={name} required={required} max={programToday()} defaultValue={text} />
           ) : (
             <DateInput name={name} required={required} defaultValue={text} />
           )}

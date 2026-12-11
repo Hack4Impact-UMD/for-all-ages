@@ -60,9 +60,15 @@ export const isDisplayNameQuestion = (question: Question): boolean => {
   return title.includes("display name") || title === "name";
 };
 
+// The participant's own email field: "Email", "Email address", "Your email",
+// "What is your email address?". A title that only mentions email, like
+// "Emergency contact email", is an ordinary answer saved to FormResponse.
+const OWN_EMAIL_TITLE =
+  /^(?:(?:what\s+is|what's)\s+your\s+|your\s+)?e-?mail(?:\s+address)?\s*[?:]?$/i;
+
 export const isEmailQuestion = (question: Question): boolean =>
   TEXT_INPUT_TYPES.has(question.type) &&
-  question.title.toLowerCase().includes("email");
+  OWN_EMAIL_TITLE.test(question.title.trim());
 
 /** Basic info lives on the participant doc, not in FormResponse. */
 export const isBasicInfoQuestion = (question: Question): boolean =>

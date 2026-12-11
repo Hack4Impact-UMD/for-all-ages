@@ -125,11 +125,12 @@ describe("date of birth max", () => {
     required: true,
     matchable: false,
   } as const;
+  // The day after New York's today: the DOB max and computeAge both count
+  // from the New York date, whatever the machine's zone.
   const tomorrow = () => {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const nyToday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+    const [y, m, d] = nyToday.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
   };
 
   it("self-registration rejects a future date of birth", async () => {

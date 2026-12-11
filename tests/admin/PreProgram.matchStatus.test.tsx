@@ -17,6 +17,12 @@ const h = vi.hoisted(() => ({
   batchUpdates: [] as Array<{ path: string; data: Record<string, unknown> }>,
   matchAllResult: [] as unknown[],
   nextId: 0,
+  // When set, each read of "matches" waits until the test releases it.
+  deferMatchReads: false,
+  pendingMatchReads: [] as Array<() => void>,
+  // When set, deleteDoc waits until the test settles it.
+  deferDelete: false,
+  pendingDelete: null as null | { resolve: () => void; reject: (e: Error) => void },
 }));
 
 vi.mock("../../src/firebase", () => ({
@@ -78,12 +84,20 @@ vi.mock("firebase/firestore", () => {
         : { path: rest.join("/") },
     query: (ref: { name: string }) => ref,
     where: () => ({}),
-    getDocs: async (ref: { name: string }) => snap(ref.name),
+    getDocs: (ref: { name: string }) =>
+      ref.name === "matches" && h.deferMatchReads
+        ? new Promise((resolve) => h.pendingMatchReads.push(() => resolve(snap(ref.name))))
+        : Promise.resolve(snap(ref.name)),
     updateDoc: async (ref: { path: string }, data: Record<string, unknown>) => {
       if (h.updateDocError) throw h.updateDocError;
       write(ref.path, data, true);
     },
     deleteDoc: async (ref: { path: string }) => {
+      if (h.deferDelete) {
+        await new Promise<void>((resolve, reject) => {
+          h.pendingDelete = { resolve, reject };
+        });
+      }
       if (h.deleteDocError) throw h.deleteDocError;
       const { col, id } = split(ref.path);
       delete h.store[col]?.[id];
@@ -128,6 +142,10 @@ const baseProgram = {
 
 beforeEach(() => {
   h.nextId = 0;
+  h.deferMatchReads = false;
+  h.pendingMatchReads = [];
+  h.deferDelete = false;
+  h.pendingDelete = null;
   h.updateDocError = null;
   h.deleteDocError = null;
   h.batchSets = [];
@@ -181,6 +199,29 @@ describe("status changes roll back when the write fails (D4)", () => {
 
     expect(screen.queryAllByText("No match yet")).toHaveLength(0);
     expect(statusSelect().value).toBe("Pending");
+    expect(h.store.matches.m1).toBeDefined();
+  });
+
+  it("doesn't show the pair twice when the table reloaded before the failed Separate rolls back", async () => {
+    h.deferDelete = true;
+    await renderPage();
+
+    fireEvent.change(statusSelect(), { target: { value: "Separate" } });
+    await waitFor(() => expect(h.pendingDelete).not.toBeNull());
+    expect(screen.queryAllByText("No match yet")).toHaveLength(2);
+
+    // The table reloads while the delete is in flight; the match doc is still
+    // there, so the pair comes back from Firestore.
+    act(() => h.emitProgramState!({ ...baseProgram, autoApprovalThreshold: 70 }));
+    await waitFor(() => expect(screen.queryAllByText("No match yet")).toHaveLength(0));
+    expect(screen.getAllByText("Sam Student")).toHaveLength(1);
+
+    await act(async () => h.pendingDelete!.reject(new Error("permission-denied")));
+    await screen.findByText("Failed to update match status.");
+
+    expect(screen.getAllByText("Sam Student")).toHaveLength(1);
+    expect(screen.getAllByText("Ada Adult")).toHaveLength(1);
+    expect(screen.queryAllByText("No match yet")).toHaveLength(0);
     expect(h.store.matches.m1).toBeDefined();
   });
 
@@ -251,5 +292,33 @@ describe("docs with no status use the saved threshold (D6)", () => {
     expect(statusSelect().value).toBe("Pending");
     act(() => h.emitProgramState!({ ...baseProgram, autoApprovalThreshold: 70 }));
     await waitFor(() => expect(statusSelect().value).toBe("Approved"));
+  });
+
+  it("ignores the default-threshold load when it finishes after the saved-threshold load", async () => {
+    h.programState = null;
+    h.deferMatchReads = true;
+    h.store.matches = { m1: { participant1_id: "s1", participant2_id: "a1", similarity: 75 } };
+    render(
+      <MemoryRouter>
+        <PreProgram />
+      </MemoryRouter>,
+    );
+    // First load (default 80% threshold) is waiting on its matches read.
+    await waitFor(() => expect(h.pendingMatchReads).toHaveLength(1));
+    // The saved 70% threshold arrives and starts a second load.
+    act(() => h.emitProgramState!({ ...baseProgram, autoApprovalThreshold: 70 }));
+    await waitFor(() => expect(h.pendingMatchReads).toHaveLength(2));
+
+    // The newer load finishes first...
+    await act(async () => h.pendingMatchReads[1]());
+    await screen.findByText("Sam Student");
+    await waitFor(() => expect(statusSelect().value).toBe("Approved"));
+
+    // ...and the older one finishes last; its result must not win.
+    await act(async () => h.pendingMatchReads[0]());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(statusSelect().value).toBe("Approved");
   });
 });

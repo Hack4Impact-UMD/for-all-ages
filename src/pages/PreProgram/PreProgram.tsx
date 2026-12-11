@@ -321,7 +321,14 @@ const PreProgram = () => {
   const savedApprovalThreshold =
     programState?.autoApprovalThreshold ?? DEFAULT_APPROVAL_THRESHOLD * 100;
 
+  // Each load takes a number; a load that finishes after a newer one started
+  // (e.g. the default-threshold load on mount, superseded once the saved
+  // threshold arrives) drops its result instead of overwriting the table.
+  const loadSeqRef = useRef(0);
+
   const loadMatches = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    const isStale = () => seq !== loadSeqRef.current;
     const matchesRef = collection(db, "matches");
     const snap = await getDocs(matchesRef);
 
@@ -396,6 +403,7 @@ const PreProgram = () => {
     // Fetch waitlisted IDs to exclude from unmatched rows
     const waitlistSnap = await getDocs(collection(db, "waitlist"));
     const waitlistedIds = new Set(waitlistSnap.docs.map((d) => d.id));
+    if (isStale()) return;
 
     const unmatchedRows: UI_Match[] = [];
     const pastPartners = new Map<string, string[]>();
@@ -989,15 +997,17 @@ const PreProgram = () => {
         const newUpdated = updated.filter((m) => m.matchId !== match.matchId);
         newUpdated.push(newUnmatchedStudent, newUnmatchedSenior);
         setMatches(sortMatches(newUpdated));
+        // Remove only the two "No match yet" rows this action added, and
+        // put the pair back only if a reload hasn't already brought it back.
         rollback = () =>
-          setMatches((current) =>
-            sortMatches([
-              ...current.filter(
-                (m) => m !== newUnmatchedStudent && m !== newUnmatchedSenior,
-              ),
-              match,
-            ]),
-          );
+          setMatches((current) => {
+            const kept = current.filter(
+              (m) => m !== newUnmatchedStudent && m !== newUnmatchedSenior,
+            );
+            return kept.some((m) => m.matchId === match.matchId)
+              ? sortMatches(kept)
+              : sortMatches([...kept, match]);
+          });
 
         const deleteMatchRef = doc(db, "matches", match.matchId);
         await deleteDoc(deleteMatchRef);

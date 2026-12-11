@@ -50,6 +50,44 @@ describe("basic info detection", () => {
     expect(isBasicInfoQuestion(q({ type: "text", title: "Email us with questions" }))).toBe(false);
   });
 
+  it("does not treat a free-text question that only mentions email as the participant's email", () => {
+    for (const title of [
+      "Emergency contact email",
+      "Emergency contact's email address",
+      "Parent/guardian email",
+      "School email (if different)",
+      "Who should we email in an emergency?",
+    ]) {
+      expect(isEmailQuestion(q({ title })), title).toBe(false);
+      expect(isBasicInfoQuestion(q({ title })), title).toBe(false);
+    }
+    // The participant's own email field, in the wordings forms use.
+    for (const title of [
+      "E-mail",
+      "  email address  ",
+      "Your email address:",
+      "What is your email?",
+      "What is your email address?",
+      "What's your email address?",
+    ]) {
+      expect(isEmailQuestion(q({ title })), title).toBe(true);
+    }
+  });
+
+  it("prefills an emergency contact email from its saved answer, not the participant's email", () => {
+    const emergency = q({ type: "short_input", title: "Emergency contact email" });
+    const form: Form = {
+      sections: [{ questions: [q({ title: "Email" }), emergency] }],
+    };
+    const saved: Questions[] = [
+      { title: emergency.title, type: "short_input", answer: "kin@example.com", ...questionSnapshot(emergency) },
+    ];
+    expect(buildPrefill(form, saved, participant)).toEqual({
+      s0_q0: { kind: "text", value: "ada@example.com" },
+      s0_q1: { kind: "text", value: "kin@example.com" },
+    });
+  });
+
   it("prefills an email opt-in Dropdown from its saved answer, not the participant's email", () => {
     const optIn = q({
       type: "Dropdown",

@@ -14,26 +14,11 @@ export function isDateOfBirthQuestion(question: Question): boolean {
   return title.includes("date of birth") || title.includes("birthday") || title === "dob";
 }
 
-/** Format a date as YYYY-MM-DD in local time (toISOString would use UTC). */
-export function toLocalDateString(date: Date): string {
-  const y = String(date.getFullYear()).padStart(4, "0");
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-/** The date exactly `years` years before today, as YYYY-MM-DD in local time. */
-export function yearsAgo(years: number): string {
-  const date = new Date();
-  date.setFullYear(date.getFullYear() - years);
-  return toLocalDateString(date);
-}
-
 /** Registration runs on New York time; ages count from the date there. */
 export const PROGRAM_TIME_ZONE = "America/New_York";
 
-/** The calendar date of `now` in the program's time zone. */
-function programDate(now: Date): { year: number; month: number; day: number } {
+/** The calendar date of `now` in the program's time zone (month is 1-12). */
+export function programDate(now: Date): { year: number; month: number; day: number } {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: PROGRAM_TIME_ZONE,
     year: "numeric",
@@ -46,6 +31,31 @@ function programDate(now: Date): { year: number; month: number; day: number } {
 
 const isLeapYear = (year: number) =>
   (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+
+const ymd = (year: number, month: number, day: number) =>
+  `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+
+/**
+ * Today's date in New York as YYYY-MM-DD: the latest date of birth computeAge
+ * accepts (age 0). Used as the DOB picker's max for manual entry.
+ */
+export function programToday(now: Date = new Date()): string {
+  const { year, month, day } = programDate(now);
+  return ymd(year, month, day);
+}
+
+/**
+ * The date `years` years before New York's today, as YYYY-MM-DD, for the DOB
+ * picker's min/max, so the picker agrees with computeAge in any browser zone.
+ * Feb 29 maps to Feb 28 in a non-leap year (computeAge counts a Feb 29
+ * birthday from Mar 1, so Mar 1 would be a year too young).
+ */
+export function yearsAgo(years: number, now: Date = new Date()): string {
+  const { year, month, day } = programDate(now);
+  const target = year - years;
+  const safeDay = month === 2 && day === 29 && !isLeapYear(target) ? 28 : day;
+  return ymd(target, month, safeDay);
+}
 
 /**
  * Age in whole years from a YYYY-MM-DD string, as of `today`'s date in New
