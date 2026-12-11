@@ -46,12 +46,22 @@ const OPTION_TYPES: ReadonlySet<QuestionType> = new Set([
   "multiple",
 ]);
 
+// Name and email are typed in, so only a text input can be one of them (a
+// Dropdown "Can we email you updates?" is an ordinary question).
+const TEXT_INPUT_TYPES: ReadonlySet<QuestionType> = new Set([
+  "short_input",
+  "medium_input",
+  "long_input",
+]);
+
 export const isDisplayNameQuestion = (question: Question): boolean => {
+  if (!TEXT_INPUT_TYPES.has(question.type)) return false;
   const title = question.title.toLowerCase();
   return title.includes("display name") || title === "name";
 };
 
 export const isEmailQuestion = (question: Question): boolean =>
+  TEXT_INPUT_TYPES.has(question.type) &&
   question.title.toLowerCase().includes("email");
 
 /** Basic info lives on the participant doc, not in FormResponse. */
