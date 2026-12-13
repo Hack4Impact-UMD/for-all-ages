@@ -41,6 +41,7 @@ export default function PhoneNumberInput({
           className={styles.fieldInput}
           type="tel"
           value={phone}
+          required={required}
           onChange={handlePhoneChange}
           placeholder="(xxx) xxx-xxxx"
         />
@@ -61,6 +62,7 @@ export default function PhoneNumberInput({
           className={styles.fieldInput}
           type="tel"
           value={confirmPhone}
+          required={required}
           onChange={handleConfirmChange}
           placeholder="(xxx) xxx-xxxx"
         />

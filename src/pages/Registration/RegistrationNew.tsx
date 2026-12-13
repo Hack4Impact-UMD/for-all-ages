@@ -6,6 +6,7 @@ import {
   computeAge,
   isDateOfBirthQuestion,
   isPlausibleAge,
+  programToday,
   userTypeForAge,
   yearsAgo,
 } from "../../utils/age";
@@ -164,6 +165,10 @@ function QuestionRenderer({
           {labelContent}
           {enforceAgeLimits && isDateOfBirthQuestion(question) ? (
             <DateInput name={name} required={required} min={yearsAgo(MAX_AGE)} max={yearsAgo(MIN_AGE)} defaultValue={text} />
+          ) : isDateOfBirthQuestion(question) ? (
+            // Manual entry skips the age range, but a birth date is never in the
+            // future (New York's today, the same date computeAge counts from).
+            <DateInput name={name} required={required} max={programToday()} defaultValue={text} />
           ) : (
             <DateInput name={name} required={required} defaultValue={text} />
           )}
@@ -173,7 +178,7 @@ function QuestionRenderer({
       return withDisabledState(<PhoneNumberInput name={name} required={required} defaultValue={text} />);
     case "text":
       return (
-        <TextDisplay title={title + requiredMark} description={description} />
+        <TextDisplay title={required ? `${title} *` : title} description={description} />
       );
     case "multiple":
       return withDisabledState(
@@ -727,6 +732,11 @@ const RegistrationNew = ({
       if (phoneEntry) {
         const phone = (formData.get(phoneEntry.fieldName) as string) || "";
         const confirmPhone = (formData.get(`${phoneEntry.fieldName}_confirm`) as string) || "";
+        if (phoneEntry.question.required && !phone) {
+          setSubmitError("Please enter your phone number.");
+          setSubmitting(false);
+          return;
+        }
         if (phone && !isValidPhone(phone)) {
           setSubmitError("Please enter a valid 10-digit phone number.");
           setSubmitting(false);
@@ -940,8 +950,11 @@ const RegistrationNew = ({
 
     const formEl = formRef.current;
     if (formEl) {
+      // Every control in the step, named or not: the phone question's visible
+      // inputs carry `required` while hidden inputs carry its value.
+      const step = `[data-step="${currentStep}"]`;
       const currentFields = formEl.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
-        `[data-step="${currentStep}"] [name]`
+        `${step} input, ${step} select, ${step} textarea`
       );
       for (const field of currentFields) {
         if (!field.checkValidity()) {

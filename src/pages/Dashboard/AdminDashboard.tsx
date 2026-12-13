@@ -59,12 +59,16 @@ export default function AdminDashboard() {
     [numWeeks]
   )
 
+  // End Program keeps the old startDate, so only date the weeks of a
+  // program that has started.
+  const labelStartDate = programState?.started ? programState.startDate : undefined
+
   //Labels for the week date range
   const weekDateLabels = useMemo(
     () => Array.from({ length: numWeeks }, (_, i) =>
-      getWeekDateLabel(programState?.startDate, i + 1)
+      getWeekDateLabel(labelStartDate, i + 1)
     ),
-    [numWeeks, programState?.startDate]
+    [numWeeks, labelStartDate]
   )
 
   useEffect(() => {
@@ -78,7 +82,7 @@ export default function AdminDashboard() {
   // Sync selected week on initial load
   useEffect(() => {
     if (programState && !hasInitializedWeek.current) {
-      const week = getCurrentWeek(programState.startDate, numWeeks);
+      const week = getCurrentWeek(programState.startDate, numWeeks, programState.started);
       setSelectedWeek(week-1);
       hasInitializedWeek.current = true;
     }
@@ -112,6 +116,9 @@ export default function AdminDashboard() {
 
   // Fetch all weeks once for progress bars
   useEffect(() => {
+    // A run for an older numWeeks (the 20-week default before programState
+    // loads) must not overwrite a newer one.
+    let cancelled = false
     async function loadAllWeeks() {
       const results = await Promise.allSettled(
         Array.from({ length: numWeeks }, (_, i) => getWeek(i + 1))
@@ -120,26 +127,34 @@ export default function AdminDashboard() {
       results.forEach((r, i) => {
         data[i + 1] = r.status === 'fulfilled' && r.value ? r.value.calls : []
       })
-      setAllWeeksData(data)
+      if (!cancelled) setAllWeeksData(data)
     }
     loadAllWeeks()
+    return () => {
+      cancelled = true
+    }
   }, [numWeeks])
 
   // Fetch selected week data; sync into allWeeksData for accurate progress display
   useEffect(() => {
+    // Set when the selected week changes, so an older week's slower load
+    // can't replace the newer week's data.
+    let cancelled = false
     async function loadWeekData() {
       try {
         setLoading(true)
         const week = await getWeek(selectedWeek + 1)
+        if (cancelled) return
         setWeekData(week)
         setAllWeeksData(prev => ({ ...prev, [selectedWeek + 1]: week?.calls ?? [] }))
       } catch {
-        setWeekData(null)
+        if (!cancelled) setWeekData(null)
       } finally {
-        setLoading(false)
+        if (!cancelled) setLoading(false)
       }
     }
     loadWeekData()
+    return () => { cancelled = true }
   }, [selectedWeek])
 
   // Close filter dropdown on outside click
@@ -168,7 +183,7 @@ export default function AdminDashboard() {
     })
   }, [allMatches, searchQuery, participantNames])
 
-  const currentGlobalWeek = getCurrentWeek(programState?.startDate, numWeeks)
+  const currentGlobalWeek = getCurrentWeek(programState?.startDate, numWeeks, programState?.started)
   const viewingWeek = selectedWeek + 1
   const isCurrentWeek = viewingWeek === currentGlobalWeek
   const isPastWeek = viewingWeek < currentGlobalWeek
@@ -275,9 +290,9 @@ export default function AdminDashboard() {
               <div className={adminStyles.weekHeader}>
                 <div>
                   <h3 className={adminStyles.weekTitle}>Week {viewingWeek}</h3>
-                  {getWeekDateLabelLong(programState?.startDate, viewingWeek) && (
+                  {getWeekDateLabelLong(labelStartDate, viewingWeek) && (
                     <h3 className={adminStyles.weekDateRange}>
-                      {getWeekDateLabelLong(programState?.startDate, viewingWeek)}
+                      {getWeekDateLabelLong(labelStartDate, viewingWeek)}
                     </h3>
                   )}
                 </div>

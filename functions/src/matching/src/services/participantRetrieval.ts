@@ -7,6 +7,31 @@ import { logger } from '../utils/logger.js';
 import { isValidEmbedding } from '../utils/similarity.js';
 import type { ParticipantWithEmbedding } from '../types/matching.types.js';
 
+// 100 records of 1024 floats is well under Pinecone's 4MB response limit.
+const FETCH_BATCH_SIZE = 100;
+// listPaginated returns at most 100 ids per page.
+const LIST_PAGE_SIZE = 100;
+
+type PineconeIndex = ReturnType<Awaited<ReturnType<typeof getPineconeClient>>['index']>;
+
+/**
+ * List every vector id in the default namespace, following pagination tokens.
+ */
+async function listAllIds(index: PineconeIndex): Promise<string[]> {
+  const ids: string[] = [];
+  let paginationToken: string | undefined;
+  do {
+    const page = await index.listPaginated({ limit: LIST_PAGE_SIZE, paginationToken });
+    for (const vector of page.vectors ?? []) {
+      if (vector.id) {
+        ids.push(vector.id);
+      }
+    }
+    paginationToken = page.pagination?.next;
+  } while (paginationToken);
+  return ids;
+}
+
 function normalizeStoredUserType(userType: unknown): 'Student' | 'Adult' | 'unknown' {
   if (typeof userType !== 'string') {
     return 'unknown';
@@ -78,54 +103,60 @@ export async function fetchAllParticipants(): Promise<{
     const allParticipants: ParticipantWithEmbedding[] = [];
     const excluded: Array<{ id: string; reason: string }> = [];
     
-    // Query with a nonzero dummy vector for cosine similarity
-    // Queries fail if results exceed Pinecone's 4MB limit
-    const queryResults = await index.query({
-      vector: [1, ...new Array(1023).fill(0)],
-      topK: 10000, // Max allowed
-      includeMetadata: true,
-      includeValues: true,
-    });
-    
-    logger.info(`Retrieved ${queryResults.matches.length} vectors from query`);
+    // Enumerate ids page by page, then fetch the records in small batches.
+    // A single query with includeValues for the whole index fails once the
+    // response passes Pinecone's 4MB limit (about 400 records of 1024 floats).
+    // listPaginated works on serverless indexes only.
+    const ids = await listAllIds(index);
+    logger.info(`Listed ${ids.length} vector ids`);
     
     // Fetch waitlisted IDs to exclude from matching
     const waitlistedIds = await getWaitlistedIds();
     
-    // Process each match
-    for (const match of queryResults.matches) {
-      try {
-        // Skip waitlisted participants
-        if (waitlistedIds.has(match.id)) {
-          logger.info(`Skipping waitlisted participant ${match.id}`);
-          excluded.push({
-            id: match.id,
-            reason: 'Participant is on the waitlist',
-          });
-          continue;
-        }
-        
-        const participant = parseParticipantFromMatch(match);
-        
-        // Validate embedding
-        if (!isValidEmbedding(participant.embedding)) {
-          logger.warn(`Invalid embedding for participant ${participant.id}`);
-          excluded.push({
-            id: participant.id,
-            reason: 'Invalid or zero embedding vector',
-          });
-          continue;
-        }
-        
-        allParticipants.push(participant);
-      } catch (error) {
-        logger.error(`Error parsing participant ${match.id}:`, error);
+    const idsToFetch: string[] = [];
+    for (const id of ids) {
+      // Skip waitlisted participants
+      if (waitlistedIds.has(id)) {
+        logger.info(`Skipping waitlisted participant ${id}`);
         excluded.push({
-          id: match.id,
-          reason: error instanceof Error ? error.message : 'Parse error',
+          id,
+          reason: 'Participant is on the waitlist',
         });
+        continue;
+      }
+      idsToFetch.push(id);
+    }
+    
+    for (let i = 0; i < idsToFetch.length; i += FETCH_BATCH_SIZE) {
+      const batchIds = idsToFetch.slice(i, i + FETCH_BATCH_SIZE);
+      const fetchResult = await index.fetch(batchIds);
+      
+      for (const [id, record] of Object.entries(fetchResult.records)) {
+        try {
+          const participant = parseParticipantFromRecord(id, record);
+          
+          // Validate embedding
+          if (!isValidEmbedding(participant.embedding)) {
+            logger.warn(`Invalid embedding for participant ${participant.id}`);
+            excluded.push({
+              id: participant.id,
+              reason: 'Invalid or zero embedding vector',
+            });
+            continue;
+          }
+          
+          allParticipants.push(participant);
+        } catch (error) {
+          logger.error(`Error parsing participant ${id}:`, error);
+          excluded.push({
+            id,
+            reason: error instanceof Error ? error.message : 'Parse error',
+          });
+        }
       }
     }
+    
+    logger.info(`Retrieved ${allParticipants.length} participants in batches of ${FETCH_BATCH_SIZE}`);
     
     // Separate into students and seniors
     const students = allParticipants.filter(p => 
@@ -170,10 +201,9 @@ export async function fetchParticipantsByIds(
   try {
     const participants: ParticipantWithEmbedding[] = [];
     
-    // Fetch in batches (Pinecone limit is typically 1000 per request)
-    const batchSize = 1000;
-    for (let i = 0; i < ids.length; i += batchSize) {
-      const batchIds = ids.slice(i, i + batchSize);
+    // Fetch in small batches so each response stays under Pinecone's 4MB limit
+    for (let i = 0; i < ids.length; i += FETCH_BATCH_SIZE) {
+      const batchIds = ids.slice(i, i + FETCH_BATCH_SIZE);
       
       const fetchResult = await index.fetch(batchIds);
       
@@ -208,22 +238,6 @@ function extractNumericAnswers(metadata: Record<string, any>): Record<string, nu
     }
   }
   return numericAnswers;
-}
-
-/**
- * Parse participant data from Pinecone query match
- */
-function parseParticipantFromMatch(match: any): ParticipantWithEmbedding {
-  const metadata = match.metadata || {};
-  
-  return {
-    id: match.id,
-    user_type: normalizeStoredUserType(metadata.user_type),
-    pronouns: metadata.pronouns || undefined,
-    embedding: match.values || [],
-    numericAnswers: extractNumericAnswers(metadata),
-    metadata: metadata,
-  };
 }
 
 /**

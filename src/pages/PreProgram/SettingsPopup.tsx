@@ -1,7 +1,7 @@
 import Dialog from "@mui/material/Dialog";
 import styles from "./PreProgram.module.css";
 import type { ProgramState } from "../../types";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { doc, updateDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { openRegistration } from "../../services/programState";
@@ -68,17 +68,45 @@ export default function SettingsPopup({
   const [confirmingOpenRegistration, setConfirmingOpenRegistration] = useState(false);
   const [openRegistrationError, setOpenRegistrationError] = useState<string | null>(null);
 
+  const savedNumWeeks = program?.numWeeks ?? 1;
+  const savedMaxParticipants = program?.maxParticipants ?? 2;
+  const savedThreshold = program?.autoApprovalThreshold ?? 80;
+  const savedRef = useRef({
+    numWeeks: savedNumWeeks,
+    maxParticipants: savedMaxParticipants,
+    threshold: savedThreshold,
+  });
+
+  // Reset the form each time the popup opens. A new programState snapshot
+  // (e.g. currentParticipants changing) must not wipe unsaved edits or close
+  // an open confirm dialog, so `program` is not a dependency here.
   useEffect(() => {
-    const threshold = program?.autoApprovalThreshold ?? 80;
-    setNumWeeks(program?.numWeeks ?? 1);
-    setMaxParticipants(program?.maxParticipants ?? 2);
-    setAutoApprovalThreshold(threshold);
-    setOriginalThreshold(threshold);
+    if (!isOpened) return;
+    const saved = savedRef.current;
+    setNumWeeks(saved.numWeeks);
+    setMaxParticipants(saved.maxParticipants);
+    setAutoApprovalThreshold(saved.threshold);
+    setOriginalThreshold(saved.threshold);
     setChanged(false);
     setConfirmAction(null);
     setConfirmingOpenRegistration(false);
     setOpenRegistrationError(null);
-  }, [program, isOpened]);
+  }, [isOpened, setConfirmAction]);
+
+  // When a saved value changes (state loaded, or saved elsewhere), update each
+  // field the admin hasn't edited; edited fields keep their unsaved value.
+  useEffect(() => {
+    const prev = savedRef.current;
+    savedRef.current = {
+      numWeeks: savedNumWeeks,
+      maxParticipants: savedMaxParticipants,
+      threshold: savedThreshold,
+    };
+    setNumWeeks((v) => (v === prev.numWeeks ? savedNumWeeks : v));
+    setMaxParticipants((v) => (v === prev.maxParticipants ? savedMaxParticipants : v));
+    setAutoApprovalThreshold((v) => (v === prev.threshold ? savedThreshold : v));
+    setOriginalThreshold(savedThreshold);
+  }, [savedNumWeeks, savedMaxParticipants, savedThreshold]);
 
   useEffect(() => {
     if (!program) {

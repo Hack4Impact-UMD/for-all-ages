@@ -9,13 +9,19 @@ import { FirebaseError } from "firebase/app";
 const h = vi.hoisted(() => ({
   invite: vi.fn(),
   assign: vi.fn(),
+  where: vi.fn(),
+  resend: vi.fn(),
+  profile: { role: "Participant" } as Record<string, unknown>,
 }));
 
 vi.mock("firebase/firestore", () => ({
   collection: () => ({}),
   query: (r: unknown) => r,
-  where: () => ({}),
-  getDocs: async () => ({ empty: false, docs: [{ id: "u1", data: () => ({ role: "Participant" }) }] }),
+  where: (...a: unknown[]) => {
+    h.where(...a);
+    return {};
+  },
+  getDocs: async () => ({ empty: false, docs: [{ id: "u1", data: () => h.profile }] }),
 }));
 vi.mock("../../src/firebase", () => ({ db: {} }));
 vi.mock("../../src/auth/AuthProvider", () => ({
@@ -27,6 +33,7 @@ vi.mock("../../src/pages/Registration/helpers", () => ({
 vi.mock("../../src/services/adminAccounts", () => ({
   inviteAdminAccount: (...a: unknown[]) => h.invite(...a),
   assignAdminRoleToExistingUser: (...a: unknown[]) => h.assign(...a),
+  resendAdminInvite: (...a: unknown[]) => h.resend(...a),
 }));
 
 import AddUserModal from "../../src/pages/Users/AddUserModal";
@@ -34,6 +41,9 @@ import AddUserModal from "../../src/pages/Users/AddUserModal";
 beforeEach(() => {
   h.invite = vi.fn().mockRejectedValue(new FirebaseError("auth/email-already-in-use", "in use"));
   h.assign = vi.fn().mockResolvedValue({ success: true, changed: true, role: "Admin" });
+  h.where = vi.fn();
+  h.resend = vi.fn().mockResolvedValue(undefined);
+  h.profile = { role: "Participant" };
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -41,7 +51,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function reachExistingPrompt(onSuccess = vi.fn()) {
+async function reachExistingPrompt(onSuccess = vi.fn(), email = "ada@x.org") {
   render(
     <MemoryRouter>
       <AddUserModal onClose={() => {}} onSuccess={onSuccess} />
@@ -49,7 +59,7 @@ async function reachExistingPrompt(onSuccess = vi.fn()) {
   );
   fireEvent.change(screen.getByLabelText("First Name"), { target: { name: "firstName", value: "Ada" } });
   fireEvent.change(screen.getByLabelText("Last Name"), { target: { name: "lastName", value: "Lovelace" } });
-  fireEvent.change(screen.getByLabelText("Email"), { target: { name: "email", value: "ada@x.org" } });
+  fireEvent.change(screen.getByLabelText("Email"), { target: { name: "email", value: email } });
   fireEvent.click(screen.getByText("Admin", { selector: "span" }));
   fireEvent.submit(screen.getByLabelText("Email").closest("form")!);
   await screen.findByText("Yes, update");
@@ -93,5 +103,32 @@ describe("Add User for an existing account", () => {
     h.assign.mockRejectedValueOnce(new Error("boom"));
     fireEvent.click(screen.getByText("Yes, update"));
     expect(await screen.findByText("We couldn't update the existing account. Please try again.")).toBeTruthy();
+  });
+
+  it("looks the account up by the lower-cased email, as the invite writes it", async () => {
+    await reachExistingPrompt(vi.fn(), "  Ada@X.org ");
+    expect(h.where).toHaveBeenCalledWith("email", "==", "ada@x.org");
+  });
+
+  it("resends the invite email for an admin who never accepted their invite", async () => {
+    // e.g. the first invite created the account but its email failed to send
+    h.profile = { role: "Admin", status: "Invited" };
+    h.assign.mockResolvedValue({ success: true, changed: false, role: "Admin" });
+    const onSuccess = await reachExistingPrompt();
+    fireEvent.click(screen.getByText("Yes, update"));
+    await waitFor(() =>
+      expect(onSuccess).toHaveBeenCalledWith(
+        "ada@x.org is already an Admin. Invitation email sent again.",
+      ),
+    );
+    expect(h.resend).toHaveBeenCalledWith("ada@x.org");
+  });
+
+  it("doesn't send an invite email to an account that is already active", async () => {
+    h.profile = { role: "Participant", status: "Active" };
+    const onSuccess = await reachExistingPrompt();
+    fireEvent.click(screen.getByText("Yes, update"));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(h.resend).not.toHaveBeenCalled();
   });
 });

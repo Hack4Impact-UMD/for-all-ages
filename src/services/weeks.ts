@@ -6,7 +6,6 @@ import {
   query,
   where,
   setDoc,
-  updateDoc,
   arrayUnion,
 } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -52,13 +51,9 @@ export async function initializeWeek(weekNumber: number): Promise<void> {
 export async function addCallToWeek(weekNumber: number, matchId: string): Promise<void> {
   try {
     const weekRef = doc(db, 'weeks', weekNumber.toString());
-    const weekDoc = await getDoc(weekRef);
-
-    if (weekDoc.exists()) {
-      await updateDoc(weekRef, { calls: arrayUnion(matchId) });
-    } else {
-      await setDoc(weekRef, { week: weekNumber, calls: [matchId] });
-    }
+    // One merge write creates the doc or unions into it, so two logs saved at
+    // once for a new week can't overwrite each other's match id.
+    await setDoc(weekRef, { week: weekNumber, calls: arrayUnion(matchId) }, { merge: true });
   } catch (error) {
     console.error('Error adding call to week:', error);
     throw new Error('Failed to add call to week');

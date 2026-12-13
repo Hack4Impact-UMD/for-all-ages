@@ -1,5 +1,5 @@
 import styles from "./LogCallForm.module.css";
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../../../auth/AuthProvider';
 import { getMatchesByParticipant, getPartnerId } from '../../../../services/matches';
 import { submitLog, getLogForParticipantWeek } from '../../../../services/logs';
@@ -16,7 +16,8 @@ const defaultForm = {
 
 interface LogCallFormProps {
   weekNumber: number;
-  onSuccess?: () => void;
+  // Called with the week whose log was saved.
+  onSuccess?: (week: number) => void;
 }
 
 export default function LogCallForm({ weekNumber, onSuccess }: LogCallFormProps) {
@@ -25,13 +26,22 @@ export default function LogCallForm({ weekNumber, onSuccess }: LogCallFormProps)
   const [match, setMatch] = useState<(Match & { id: string }) | null>(null);
   const [partnerName, setPartnerName] = useState<string>('Your Tea-mate');
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  // The week being saved, so a save only disables that week's form.
+  const [savingWeek, setSavingWeek] = useState<number | null>(null);
+  const saving = savingWeek === weekNumber;
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  // The week now shown, so a save that finishes after a week switch doesn't
+  // touch the new week's form.
+  const weekRef = useRef(weekNumber);
 
   // Reload match/log when week changes
   useEffect(() => {
+    weekRef.current = weekNumber;
     setSuccessMessage(null);
+    // Set when the week or user changes, so an older load can't overwrite
+    // the newer week's form.
+    let cancelled = false;
     
     async function loadData() {
       if (!user) {
@@ -44,6 +54,7 @@ export default function LogCallForm({ weekNumber, onSuccess }: LogCallFormProps)
         setError(null);
 
         const allMatches = await getMatchesByParticipant(user.uid);
+        if (cancelled) return;
 
         let matchData: (Match & { id: string }) | null = null;
         
@@ -58,6 +69,7 @@ export default function LogCallForm({ weekNumber, onSuccess }: LogCallFormProps)
             const partnerId = getPartnerId(matchData, user.uid);
             const partnerRef = doc(db, 'participants', partnerId);
             const partnerDoc = await getDoc(partnerRef);
+            if (cancelled) return;
             
             if (partnerDoc.exists()) {
               const partnerData = partnerDoc.data();
@@ -67,11 +79,13 @@ export default function LogCallForm({ weekNumber, onSuccess }: LogCallFormProps)
               setPartnerName('Your Partner');
             }
           } catch (err) {
+            if (cancelled) return;
             console.error('Error fetching partner name:', err);
             setPartnerName('Your Partner');
           }
 
           const logData = await getLogForParticipantWeek(user.uid, weekNumber);
+          if (cancelled) return;
 
           if (logData) {
             setFormData({
@@ -88,14 +102,18 @@ export default function LogCallForm({ weekNumber, onSuccess }: LogCallFormProps)
           setPartnerName('');
         }
       } catch (err) {
+        if (cancelled) return;
         console.error('Error loading match/log data:', err);
         setError('Failed to load data. Please try again.');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
 
     loadData();
+    return () => {
+      cancelled = true;
+    };
   }, [weekNumber, user]);
 
   const updateField = (field: string, value: any) => {
@@ -110,8 +128,9 @@ export default function LogCallForm({ weekNumber, onSuccess }: LogCallFormProps)
       return;
     }
 
+    const submittedWeek = weekNumber;
     try {
-      setSaving(true);
+      setSavingWeek(submittedWeek);
       setError(null);
       setSuccessMessage(null);
 
@@ -125,18 +144,28 @@ export default function LogCallForm({ weekNumber, onSuccess }: LogCallFormProps)
 
       await submitLog(logData, match.id);
 
-      // Update form mode to saved
-      setFormData(prev => ({ ...prev, mode: "saved" }));
-      setSuccessMessage('Call log saved successfully!');
-      
       if (onSuccess) {
-        onSuccess();
+        onSuccess(submittedWeek);
       }
+      // The user moved to another week while saving: leave that week's form alone.
+      if (weekRef.current !== submittedWeek) return;
+
+      // Show what was saved: if the user left and came back while saving,
+      // the form was reloaded and may not hold these values any more.
+      setFormData({
+        duration: logData.duration,
+        rating: logData.rating,
+        concerns: logData.concerns,
+        mode: "saved",
+      });
+      setSuccessMessage('Call log saved successfully!');
     } catch (err) {
       console.error('Error submitting log:', err);
-      setError('Failed to save log. Please try again.');
+      if (weekRef.current === submittedWeek) {
+        setError('Failed to save log. Please try again.');
+      }
     } finally {
-      setSaving(false);
+      setSavingWeek((w) => (w === submittedWeek ? null : w));
     }
   };
 
