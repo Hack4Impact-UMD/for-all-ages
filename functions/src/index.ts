@@ -2,6 +2,7 @@ import * as admin from "firebase-admin";
 import busboy from "busboy";
 // import * as functions from "firebase-functions";
 import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
+import { defineSecret } from "firebase-functions/params";
 
 import { MatchingConfig } from "./types";
 import { MatchingInputError, MatchingService } from "./matching/src/services/matchingService";
@@ -35,10 +36,15 @@ import {
 } from "./roleChange";
 
 import { buildInviteEmail, recipientEmail } from "./returningParticipants";
+import { BedrockError, sendMail } from "./bedrock";
 
 import { Readable } from "stream";
 
 admin.initializeApp();
+
+// Bedrock API key for sending email. Set with:
+//   npx firebase-tools functions:secrets:set BEDROCK_API_KEY
+const BEDROCK_API_KEY = defineSecret("BEDROCK_API_KEY");
 
 const CORS_ORIGIN = process.env.CORS_ORIGIN || "http://localhost:5173";
 const PARTICIPANTS = "participants";
@@ -955,89 +961,128 @@ export const clearMatchingIndex = onCall(async (request) => {
   return { success: true };
 });
 
-// Emails retained profiles that registration is open (through the Trigger
-// Email extension, which sends whatever lands in "mail"). dryRun only counts
-// and returns a sample, so an admin can preview before sending. Each mail doc
-// is keyed by the moment registration opened and the recipient, so repeat
-// calls (a retry, a double click) never email anyone twice in the same cohort.
-export const sendReturningParticipantInvites = onCall(async (request) => {
-  const callerUserId = request.auth?.uid;
-  if (!callerUserId) {
-    throw new HttpsError("unauthenticated", "Sign in required.");
-  }
-  if (!isFullAdminRole(await getCallerRole(callerUserId))) {
-    throw new HttpsError("permission-denied", "Admins only.");
-  }
+// Emails retained profiles that registration is open, through Bedrock (see
+// bedrock.ts). dryRun only counts and returns a sample, so an admin can preview
+// before sending. Each recipient gets a "mail" doc keyed by the moment
+// registration opened and their uid. The doc is created before the email is
+// sent, so repeat calls (a retry, a double click, two admins at once) never
+// email anyone twice in the same cohort.
+export const sendReturningParticipantInvites = onCall(
+  { secrets: [BEDROCK_API_KEY], timeoutSeconds: 540 },
+  async (request) => {
+    const callerUserId = request.auth?.uid;
+    if (!callerUserId) {
+      throw new HttpsError("unauthenticated", "Sign in required.");
+    }
+    if (!isFullAdminRole(await getCallerRole(callerUserId))) {
+      throw new HttpsError("permission-denied", "Admins only.");
+    }
 
-  const dryRun = request.data?.dryRun !== false;
-  const db = admin.firestore();
+    const dryRun = request.data?.dryRun !== false;
+    const db = admin.firestore();
 
-  const programState = (
-    await db.collection("config").doc("programState").get()
-  ).data();
-  const openedAt: admin.firestore.Timestamp | undefined =
-    programState?.registrationOpenedAt;
-  if (!dryRun && (programState?.accepting_registrations !== true || !openedAt)) {
-    throw new HttpsError(
-      "failed-precondition",
-      "Open registration before sending invitations.",
-    );
-  }
+    const programState = (
+      await db.collection("config").doc("programState").get()
+    ).data();
+    const openedAt: admin.firestore.Timestamp | undefined =
+      programState?.registrationOpenedAt;
+    if (!dryRun && (programState?.accepting_registrations !== true || !openedAt)) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Open registration before sending invitations.",
+      );
+    }
 
-  const appUrl = process.env.APP_URL;
-  if (!appUrl) {
-    throw new HttpsError("failed-precondition", "APP_URL is not configured.");
-  }
-  const contactEmail = process.env.MAIL_FROM || "info@forallages.org";
+    const appUrl = process.env.APP_URL;
+    if (!appUrl) {
+      throw new HttpsError("failed-precondition", "APP_URL is not configured.");
+    }
+    // Must be on a domain verified for our Bedrock project.
+    const fromEmail = process.env.MAIL_FROM || "info@forallages.org";
+    // MAIL_MODE=test makes Bedrock record emails without delivering them.
+    const mode = process.env.MAIL_MODE === "test" ? "test" : "live";
 
-  const snap = await db.collection(PARTICIPANTS).get();
-  const recipients = snap.docs.flatMap((d) => {
-    const to = recipientEmail(d.data());
-    return to ? [{ uid: d.id, to, data: d.data() }] : [];
-  });
+    const snap = await db.collection(PARTICIPANTS).get();
+    const recipients = snap.docs.flatMap((d) => {
+      const to = recipientEmail(d.data());
+      return to ? [{ uid: d.id, to, data: d.data() }] : [];
+    });
 
-  const mailRef = (uid: string) =>
-    db
-      .collection("mail")
-      .doc(`returning-invite-${openedAt?.toMillis() ?? "preview"}-${uid}`);
-  const existing =
-    openedAt && recipients.length > 0
-      ? await db.getAll(...recipients.map((r) => mailRef(r.uid)))
-      : [];
-  const alreadySent = new Set(existing.filter((m) => m.exists).map((m) => m.id));
-  const pending = recipients.filter((r) => !alreadySent.has(mailRef(r.uid).id));
+    const mailRef = (uid: string) =>
+      db
+        .collection("mail")
+        .doc(`returning-invite-${openedAt?.toMillis() ?? "preview"}-${uid}`);
+    const existing =
+      openedAt && recipients.length > 0
+        ? await db.getAll(...recipients.map((r) => mailRef(r.uid)))
+        : [];
+    const alreadySent = new Set(existing.filter((m) => m.exists).map((m) => m.id));
+    const pending = recipients.filter((r) => !alreadySent.has(mailRef(r.uid).id));
 
-  if (dryRun) {
-    return {
-      recipientCount: recipients.length,
-      alreadySent: recipients.length - pending.length,
-      sample: buildInviteEmail(pending[0]?.data ?? {}, appUrl, contactEmail),
-    };
-  }
+    if (dryRun) {
+      return {
+        recipientCount: recipients.length,
+        alreadySent: recipients.length - pending.length,
+        sample: buildInviteEmail(pending[0]?.data ?? {}, appUrl, fromEmail),
+      };
+    }
 
-  // A concurrent call may have created a doc since the check above.
-  const ALREADY_EXISTS = 6;
-  let sent = 0;
-  const writer = db.bulkWriter();
-  const writes = pending.map((r) =>
-    writer
-      .create(mailRef(r.uid), {
-        to: r.to,
-        from: contactEmail,
-        message: buildInviteEmail(r.data, appUrl, contactEmail),
-      })
-      .then(() => {
+    const apiKey = BEDROCK_API_KEY.value();
+    const ALREADY_EXISTS = 6;
+    let sent = 0;
+    let failed = 0;
+
+    // One at a time: Bedrock rate-limits per project, and each email has one
+    // recipient so nobody sees anyone else's address.
+    for (const r of pending) {
+      const ref = mailRef(r.uid);
+      const message = buildInviteEmail(r.data, appUrl, fromEmail);
+      try {
+        await ref.create({
+          to: r.to,
+          from: fromEmail,
+          subject: message.subject,
+          mode,
+          status: "sending",
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      } catch (err) {
+        // Another call claimed this recipient since the check above.
+        if ((err as { code?: unknown })?.code === ALREADY_EXISTS) continue;
+        throw err;
+      }
+
+      try {
+        const result = await sendMail(apiKey, { from: fromEmail, to: r.to, ...message }, { mode });
+        await ref.update({ status: "sent", bedrockId: result.id });
         sent += 1;
-      })
-      .catch((err) => {
-        if (err?.code !== ALREADY_EXISTS) throw err;
-      }),
-  );
-  await writer.close();
-  await Promise.all(writes);
+      } catch (err) {
+        const status = err instanceof BedrockError ? err.status : 0;
+        const reason = err instanceof Error ? err.message : String(err);
+        // A bad address (400) or a provider rejection (422) only affects this
+        // recipient: record it and go on. Anything else (bad key, unverified
+        // domain, quota) affects every send, so release the claim, keeping
+        // the recipient pending for the next run, and stop.
+        if (status === 400 || status === 422) {
+          console.error(`Invite to ${r.uid} failed: ${reason}`);
+          await ref.update({ status: "failed", error: reason });
+          failed += 1;
+          continue;
+        }
+        await ref.delete();
+        console.error(`Stopped sending invites after ${sent}: ${reason}`);
+        throw new HttpsError(
+          status === 429 ? "resource-exhausted" : "internal",
+          `Sent ${sent} email${sent === 1 ? "" : "s"}, then the mail service ` +
+            `refused: ${reason}. Sending again will continue where it stopped.`,
+          { sent, failed },
+        );
+      }
+    }
 
-  return { recipientCount: recipients.length, sent };
-});
+    return { recipientCount: recipients.length, sent, failed };
+  },
+);
 
 export const removeProfilePicture = onRequest(async (req, res) => {
   res.set("Access-Control-Allow-Origin", CORS_ORIGIN);

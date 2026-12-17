@@ -1,10 +1,16 @@
 // @vitest-environment node
-// sendReturningParticipantInvites callable: authorization, preview, and the
-// mail docs it writes. firebase-admin and firebase-functions are mocked.
+// sendReturningParticipantInvites callable: authorization, preview, the mail
+// docs it writes, and the emails it sends through Bedrock. firebase-admin,
+// firebase-functions and fetch are mocked.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const h = vi.hoisted(() => ({
   store: {} as Record<string, Record<string, any>>,
+  sends: [] as any[],
+  respond: (_body: any): { status: number; body: any; headers?: Record<string, string> } => ({
+    status: 200,
+    body: { id: "m1", status: "sent" },
+  }),
 }));
 
 vi.mock("firebase-admin", () => {
@@ -12,6 +18,16 @@ vi.mock("firebase-admin", () => {
     path,
     id: path.split("/").pop(),
     get: async () => ({ id: path.split("/").pop(), exists: path in h.store, data: () => h.store[path] }),
+    create: async (data: any) => {
+      if (path in h.store) throw { code: 6 };
+      h.store[path] = data;
+    },
+    update: async (data: any) => {
+      h.store[path] = { ...h.store[path], ...data };
+    },
+    delete: async () => {
+      delete h.store[path];
+    },
   });
   const firestore: any = () => ({
     collection: (name: string) => ({
@@ -23,23 +39,20 @@ vi.mock("firebase-admin", () => {
       }),
     }),
     getAll: async (...refs: any[]) => Promise.all(refs.map((r) => r.get())),
-    bulkWriter: () => ({
-      create: async (ref: any, data: any) => {
-        if (ref.path in h.store) throw { code: 6 };
-        h.store[ref.path] = data;
-      },
-      close: async () => {},
-    }),
   });
+  firestore.FieldValue = { serverTimestamp: () => "now" };
   const mod = { initializeApp() {}, firestore, auth: () => ({}) };
   return { ...mod, default: mod };
 });
 vi.mock("firebase-functions/v2/https", () => {
   class HttpsError extends Error {
-    constructor(public code: string, message: string) { super(message); }
+    constructor(public code: string, message: string, public details?: unknown) { super(message); }
   }
-  return { onRequest: (fn: any) => fn, onCall: (fn: any) => fn, HttpsError };
+  return { onRequest: (fn: any) => fn, onCall: (a: any, b?: any) => b ?? a, HttpsError };
 });
+vi.mock("firebase-functions/params", () => ({
+  defineSecret: () => ({ value: () => "test-key" }),
+}));
 vi.mock("busboy", () => ({ default: () => ({}) }));
 vi.mock("../../functions/src/matching/src/services/upsertUser.js", () => ({ upsertFreeResponse: async () => {} }));
 vi.mock("../../functions/src/matching/src/services/calculateMatchScore.js", () => ({ default: async () => ({}) }));
@@ -61,6 +74,15 @@ const opened = { toMillis: () => 1000 };
 
 beforeEach(() => {
   process.env.APP_URL = "https://app.test/";
+  delete process.env.MAIL_MODE;
+  h.sends = [];
+  h.respond = () => ({ status: 200, body: { id: "m1", status: "sent" } });
+  vi.stubGlobal("fetch", async (url: string, init: any) => {
+    const body = JSON.parse(init.body);
+    h.sends.push({ url, auth: init.headers.Authorization, ...body });
+    const r = h.respond(body);
+    return new Response(JSON.stringify(r.body), { status: r.status, headers: r.headers });
+  });
   h.store = {
     "participants/admin1": { role: "Admin", type: "Admin", email: "admin@x.org" },
     "participants/sub1": { role: "Subadmin", type: "Admin", email: "sub@x.org" },
@@ -92,26 +114,61 @@ describe("sendReturningParticipantInvites", () => {
     expect(mailIds()).toEqual([]);
   });
 
-  it("writes one mail doc per recipient with the login link", async () => {
-    expect(await call({ dryRun: false })).toEqual({ recipientCount: 2, sent: 2 });
+  it("sends one email per recipient through Bedrock and records it", async () => {
+    expect(await call({ dryRun: false })).toEqual({ recipientCount: 2, sent: 2, failed: 0 });
     expect(mailIds().sort()).toEqual(["mail/returning-invite-1000-r1", "mail/returning-invite-1000-r2"]);
     const mail = h.store["mail/returning-invite-1000-r1"];
-    expect(mail.to).toBe("r1@x.org");
-    expect(mail.message.text).toContain("Hi Rae,");
-    expect(mail.message.text).toContain("https://app.test/");
+    expect(mail).toMatchObject({ to: "r1@x.org", status: "sent", bedrockId: "m1", mode: "live" });
+
+    expect(h.sends).toHaveLength(2);
+    const r1 = h.sends.find((m) => m.to[0] === "r1@x.org");
+    expect(r1.url).toBe("https://bedrock.umdh4i.org/v1/courier/mail/send");
+    expect(r1.auth).toBe("Bearer test-key");
+    expect(r1.to).toEqual(["r1@x.org"]);
+    expect(r1.from).toBe("info@forallages.org");
+    expect(r1.body.both.text).toContain("Hi Rae,");
+    expect(r1.body.both.text).toContain("https://app.test/");
+  });
+
+  it("uses Bedrock's test mode when MAIL_MODE=test", async () => {
+    process.env.MAIL_MODE = "test";
+    await call({ dryRun: false });
+    expect(h.sends.every((m) => m.mode === "test")).toBe(true);
+  });
+
+  it("records a rejected address and carries on", async () => {
+    h.respond = (b) =>
+      b.to[0] === "r1@x.org"
+        ? { status: 400, body: { error: "Invalid address" } }
+        : { status: 200, body: { id: "m2", status: "sent" } };
+    expect(await call({ dryRun: false })).toEqual({ recipientCount: 2, sent: 1, failed: 1 });
+    expect(h.store["mail/returning-invite-1000-r1"]).toMatchObject({ status: "failed", error: "Invalid address" });
+    // Not retried on the next run.
+    expect(await call({ dryRun: false })).toEqual({ recipientCount: 2, sent: 0, failed: 0 });
+  });
+
+  it("stops on a service-wide error and leaves the rest pending", async () => {
+    h.respond = () => ({ status: 404, body: { error: "Sender domain not found" } });
+    expect(await code(call({ dryRun: false }))).toBe("internal");
+    expect(h.sends).toHaveLength(1);
+    expect(mailIds()).toEqual([]);
+
+    h.respond = () => ({ status: 200, body: { id: "m3", status: "sent" } });
+    expect(await call({ dryRun: false })).toEqual({ recipientCount: 2, sent: 2, failed: 0 });
   });
 
   it("does not email anyone twice in the same cohort", async () => {
     await call({ dryRun: false });
-    expect(await call({ dryRun: false })).toEqual({ recipientCount: 2, sent: 0 });
+    expect(await call({ dryRun: false })).toEqual({ recipientCount: 2, sent: 0, failed: 0 });
     expect(mailIds()).toHaveLength(2);
+    expect(h.sends).toHaveLength(2);
     expect((await call({ dryRun: true })).alreadySent).toBe(2);
   });
 
   it("emails people again when registration is opened for a new cohort", async () => {
     await call({ dryRun: false });
     h.store["config/programState"].registrationOpenedAt = { toMillis: () => 2000 };
-    expect(await call({ dryRun: false })).toEqual({ recipientCount: 2, sent: 2 });
+    expect(await call({ dryRun: false })).toEqual({ recipientCount: 2, sent: 2, failed: 0 });
   });
 
   it("refuses to send before registration is open, but still previews", async () => {

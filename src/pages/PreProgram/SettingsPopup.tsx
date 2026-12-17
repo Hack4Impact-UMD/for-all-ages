@@ -157,12 +157,16 @@ export default function SettingsPopup({
     try {
       setInviteError(null);
       setInviteBusy(true);
-      const { sent } = await sendReturningParticipantInvites();
+      const { sent, failed } = await sendReturningParticipantInvites();
       setInvitePreview(null);
-      setInviteMessage(`Sent ${sent} invitation email${sent === 1 ? "" : "s"}.`);
+      setInviteMessage(
+        `Sent ${sent} invitation email${sent === 1 ? "" : "s"}.` +
+          (failed > 0 ? ` ${failed} could not be delivered (invalid or rejected address).` : ""),
+      );
     } catch (error) {
       console.error("Failed to send invitation emails:", error);
-      setInviteError("Failed to send invitation emails. Please try again; people already emailed won't be emailed twice.");
+      const detail = error instanceof Error && error.message ? ` ${error.message}` : "";
+      setInviteError(`Failed to send invitation emails.${detail} People already emailed won't be emailed twice.`);
     } finally {
       setInviteBusy(false);
     }

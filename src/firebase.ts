@@ -168,7 +168,7 @@ export async function previewReturningParticipantInvites() {
 export async function sendReturningParticipantInvites() {
   const callable = httpsCallable<
     { dryRun: false },
-    { recipientCount: number; sent: number }
+    { recipientCount: number; sent: number; failed: number }
   >(functions, "sendReturningParticipantInvites");
   return (await callable({ dryRun: false })).data;
 }
