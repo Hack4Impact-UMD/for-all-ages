@@ -150,9 +150,22 @@ export async function clearMatchingIndex() {
 
 export interface ReturningInvitePreview {
   recipientCount: number;
-  /** Already emailed for this cohort, so a send skips them. */
+  /** Already emailed (or refused) for this cohort, so a send skips them. */
   alreadySent: number;
+  /** Of those skipped, how many may or may not have been emailed. */
+  unconfirmed: number;
   sample: { subject: string; text: string; html: string };
+}
+
+export interface ReturningInviteResult {
+  recipientCount: number;
+  sent: number;
+  /** Addresses the mail service refused. */
+  failed: number;
+  /** Recipients whose email may or may not have gone out. */
+  unconfirmed: number;
+  /** Not reached before the time limit; sending again continues with them. */
+  remaining: number;
 }
 
 // Full admins only. Counts who would be emailed that registration is open.
@@ -164,12 +177,14 @@ export async function previewReturningParticipantInvites() {
   return (await callable({ dryRun: true })).data;
 }
 
-// Full admins only; registration must be open. Safe to call again.
+// Full admins only; registration must be open. Safe to call again. Sends one
+// email at a time, so allow as long as the function may run (540s).
 export async function sendReturningParticipantInvites() {
-  const callable = httpsCallable<
-    { dryRun: false },
-    { recipientCount: number; sent: number; failed: number }
-  >(functions, "sendReturningParticipantInvites");
+  const callable = httpsCallable<{ dryRun: false }, ReturningInviteResult>(
+    functions,
+    "sendReturningParticipantInvites",
+    { timeout: 540_000 },
+  );
   return (await callable({ dryRun: false })).data;
 }
 

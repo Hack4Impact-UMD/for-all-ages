@@ -157,16 +157,24 @@ export default function SettingsPopup({
     try {
       setInviteError(null);
       setInviteBusy(true);
-      const { sent, failed } = await sendReturningParticipantInvites();
+      const { sent, failed, unconfirmed, remaining } = await sendReturningParticipantInvites();
       setInvitePreview(null);
       setInviteMessage(
-        `Sent ${sent} invitation email${sent === 1 ? "" : "s"}.` +
-          (failed > 0 ? ` ${failed} could not be delivered (invalid or rejected address).` : ""),
+        [
+          `Sent ${sent} invitation email${sent === 1 ? "" : "s"}.`,
+          failed > 0 ? `${failed} could not be delivered (invalid or rejected address).` : "",
+          unconfirmed > 0
+            ? `${unconfirmed} may or may not have been emailed; check the mail log before resending to them.`
+            : "",
+          remaining > 0 ? `${remaining} not reached yet: click Preview and Send again to continue.` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
       );
     } catch (error) {
       console.error("Failed to send invitation emails:", error);
       const detail = error instanceof Error && error.message ? ` ${error.message}` : "";
-      setInviteError(`Failed to send invitation emails.${detail} People already emailed won't be emailed twice.`);
+      setInviteError(`Failed to send invitation emails.${detail}`);
     } finally {
       setInviteBusy(false);
     }
@@ -340,8 +348,11 @@ export default function SettingsPopup({
             {invitePreview && (
               <div className={styles.confirmRegistration}>
                 <p className={styles.confirmRegistrationText}>
-                  {invitePreview.recipientCount - invitePreview.alreadySent} returning participant(s) will be emailed that registration is open
+                  {invitePreview.recipientCount - invitePreview.alreadySent - invitePreview.unconfirmed} returning participant(s) will be emailed that registration is open
                   {invitePreview.alreadySent > 0 ? ` (${invitePreview.alreadySent} already emailed)` : ""}.
+                  {invitePreview.unconfirmed > 0
+                    ? ` ${invitePreview.unconfirmed} earlier send(s) are unconfirmed and will be skipped; check the mail log for them.`
+                    : ""}
                 </p>
                 <p className={styles.confirmRegistrationText}>
                   <strong>{invitePreview.sample.subject}</strong>
@@ -349,7 +360,7 @@ export default function SettingsPopup({
                   <span style={{ whiteSpace: "pre-wrap" }}>{invitePreview.sample.text}</span>
                 </p>
                 <div className={styles.confirmRegistrationActions}>
-                  <button className={styles.openRegistrationBtn} onClick={handleSendInvites} disabled={inviteBusy || invitePreview.recipientCount === invitePreview.alreadySent}>
+                  <button className={styles.openRegistrationBtn} onClick={handleSendInvites} disabled={inviteBusy || invitePreview.recipientCount === invitePreview.alreadySent + invitePreview.unconfirmed}>
                     {inviteBusy ? "Sending..." : "Send emails"}
                   </button>
                   <button className={styles.openRegistrationBtn} onClick={() => setInvitePreview(null)} disabled={inviteBusy}>

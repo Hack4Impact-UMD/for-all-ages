@@ -963,13 +963,27 @@ export const clearMatchingIndex = onCall(async (request) => {
 
 // Emails retained profiles that registration is open, through Bedrock (see
 // bedrock.ts). dryRun only counts and returns a sample, so an admin can preview
-// before sending. Each recipient gets a "mail" doc keyed by the moment
-// registration opened and their uid. The doc is created before the email is
-// sent, so repeat calls (a retry, a double click, two admins at once) never
-// email anyone twice in the same cohort.
+// before sending.
+//
+// Each recipient gets a "mail" doc keyed by the moment registration opened and
+// their uid. It is created ("sending") before the email goes out, and is the
+// only thing that stops a repeat call (a retry, a double click, two admins at
+// once) from emailing anyone twice in the same cohort. So once a send may have
+// happened, the doc is never deleted. Its status ends up:
+//   sent     Bedrock accepted the email.
+//   failed   Bedrock refused this address (400/422). Not retried.
+//   sending  The run died mid-send, or the "sent" write failed.
+//   unknown  The request failed in a way that leaves the outcome unclear.
+// sending/unknown are reported as "unconfirmed": check Bedrock's mail log
+// (GET /v1/courier/mail) and delete the doc to resend.
+// A test run (MAIL_MODE=test) uses its own doc ids, so it never blocks the
+// live send.
+const INVITE_TIME_BUDGET_MS = 480_000; // stop early, under the 540s timeout
+
 export const sendReturningParticipantInvites = onCall(
   { secrets: [BEDROCK_API_KEY], timeoutSeconds: 540 },
   async (request) => {
+    const startedAt = Date.now();
     const callerUserId = request.auth?.uid;
     if (!callerUserId) {
       throw new HttpsError("unauthenticated", "Sign in required.");
@@ -1008,33 +1022,61 @@ export const sendReturningParticipantInvites = onCall(
       return to ? [{ uid: d.id, to, data: d.data() }] : [];
     });
 
+    const idPrefix = `returning-invite-${mode === "test" ? "test-" : ""}`;
     const mailRef = (uid: string) =>
       db
         .collection("mail")
-        .doc(`returning-invite-${openedAt?.toMillis() ?? "preview"}-${uid}`);
+        .doc(`${idPrefix}${openedAt?.toMillis() ?? "preview"}-${uid}`);
     const existing =
       openedAt && recipients.length > 0
         ? await db.getAll(...recipients.map((r) => mailRef(r.uid)))
         : [];
-    const alreadySent = new Set(existing.filter((m) => m.exists).map((m) => m.id));
-    const pending = recipients.filter((r) => !alreadySent.has(mailRef(r.uid).id));
+    const done = existing.filter((m) => m.exists);
+    const unconfirmed = done.filter((m) => {
+      const status = m.data()?.status;
+      return status === "sending" || status === "unknown";
+    }).length;
+    const doneIds = new Set(done.map((m) => m.id));
+    const pending = recipients.filter((r) => !doneIds.has(mailRef(r.uid).id));
 
     if (dryRun) {
       return {
         recipientCount: recipients.length,
-        alreadySent: recipients.length - pending.length,
+        alreadySent: done.length - unconfirmed,
+        unconfirmed,
         sample: buildInviteEmail(pending[0]?.data ?? {}, appUrl, fromEmail),
       };
     }
 
     const apiKey = BEDROCK_API_KEY.value();
+    const deadline = startedAt + INVITE_TIME_BUDGET_MS;
     const ALREADY_EXISTS = 6;
     let sent = 0;
     let failed = 0;
+    let newlyUnconfirmed = 0;
+
+    // Firestore writes after a send are best effort: if one fails the doc stays
+    // as it was, which still blocks a resend.
+    const record = async (ref: admin.firestore.DocumentReference, data: object) => {
+      try {
+        await ref.update(data);
+      } catch (err) {
+        console.error(`Could not record ${ref.id}:`, err);
+      }
+    };
+    const result = (remaining: number) => ({
+      recipientCount: recipients.length,
+      sent,
+      failed,
+      unconfirmed: unconfirmed + newlyUnconfirmed,
+      remaining,
+    });
 
     // One at a time: Bedrock rate-limits per project, and each email has one
     // recipient so nobody sees anyone else's address.
-    for (const r of pending) {
+    for (const [i, r] of pending.entries()) {
+      if (Date.now() >= deadline) return result(pending.length - i);
+
       const ref = mailRef(r.uid);
       const message = buildInviteEmail(r.data, appUrl, fromEmail);
       try {
@@ -1052,35 +1094,57 @@ export const sendReturningParticipantInvites = onCall(
         throw err;
       }
 
+      let bedrockId: string;
       try {
-        const result = await sendMail(apiKey, { from: fromEmail, to: r.to, ...message }, { mode });
-        await ref.update({ status: "sent", bedrockId: result.id });
-        sent += 1;
+        bedrockId = (
+          await sendMail(apiKey, { from: fromEmail, to: r.to, ...message }, { mode, deadline })
+        ).id;
       } catch (err) {
         const status = err instanceof BedrockError ? err.status : 0;
+        const uncertain = !(err instanceof BedrockError) || err.uncertain;
         const reason = err instanceof Error ? err.message : String(err);
+
         // A bad address (400) or a provider rejection (422) only affects this
-        // recipient: record it and go on. Anything else (bad key, unverified
-        // domain, quota) affects every send, so release the claim, keeping
-        // the recipient pending for the next run, and stop.
-        if (status === 400 || status === 422) {
+        // recipient: record it and go on.
+        if (!uncertain && (status === 400 || status === 422)) {
           console.error(`Invite to ${r.uid} failed: ${reason}`);
-          await ref.update({ status: "failed", error: reason });
+          await record(ref, { status: "failed", error: reason });
           failed += 1;
           continue;
         }
-        await ref.delete();
+
+        // Anything else affects every send, so stop. If Bedrock definitely did
+        // not send (bad key, unknown domain, quota), release the claim so the
+        // next run retries this recipient. If it may have sent, keep the claim.
+        let note: string;
+        if (uncertain) {
+          await record(ref, { status: "unknown", error: reason });
+          newlyUnconfirmed += 1;
+          note = " This person's email may or may not have gone out, so it won't be resent automatically.";
+        } else {
+          try {
+            await ref.delete();
+            note = "";
+          } catch (deleteErr) {
+            console.error(`Could not release ${ref.id}:`, deleteErr);
+            newlyUnconfirmed += 1;
+            note = " One recipient is left marked as unconfirmed.";
+          }
+        }
         console.error(`Stopped sending invites after ${sent}: ${reason}`);
         throw new HttpsError(
-          status === 429 ? "resource-exhausted" : "internal",
+          status === 429 ? "resource-exhausted" : uncertain ? "unavailable" : "failed-precondition",
           `Sent ${sent} email${sent === 1 ? "" : "s"}, then the mail service ` +
-            `refused: ${reason}. Sending again will continue where it stopped.`,
-          { sent, failed },
+            `failed: ${reason}.${note} Sending again continues with everyone not yet emailed.`,
+          result(pending.length - i - 1),
         );
       }
+
+      await record(ref, { status: "sent", bedrockId });
+      sent += 1;
     }
 
-    return { recipientCount: recipients.length, sent, failed };
+    return result(0);
   },
 );
 
